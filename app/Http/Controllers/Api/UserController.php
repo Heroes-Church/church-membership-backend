@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditTrail;
 use App\Http\Requests\User\StoreUserRequest;
 use App\Http\Requests\User\UpdateUserRequest;
 use App\Http\Requests\User\UpdateUserRoleRequest;
@@ -204,7 +205,15 @@ class UserController extends Controller
                 );
             }
 
+            $previousRoles = $lockedUser->getRoleNames()->sort()->values()->all();
+            if ($previousRoles === [$newRole]) {
+                return;
+            }
+
             $lockedUser->syncRoles([$newRole]);
+            AuditTrail::record('user.role_changed', $lockedUser, [
+                'roles' => $previousRoles,
+            ], ['roles' => [$newRole]]);
 
             // Revoke existing sessions after a role change.
             $lockedUser->tokens()->delete();

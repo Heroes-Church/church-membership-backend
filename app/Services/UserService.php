@@ -42,6 +42,8 @@ class UserService
 
             $user->assignRole('Guest');
 
+            AuthenticationAudit::record('account.created', $user, auth()->id(), 'administration');
+
             return $user->load('roles');
         });
     }

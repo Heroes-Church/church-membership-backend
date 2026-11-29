@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ChurchSettingsController;
 use App\Http\Controllers\Api\FamilyGroupController;
@@ -29,6 +30,9 @@ Route::prefix('v1')->group(function (): void {
     });
 
     Route::middleware('auth:sanctum', 'account.active',)->group(function (): void {
+        Route::get('audit-logs', [AuditLogController::class, 'index'])
+            ->middleware('role:Admin');
+
         Route::patch('church-settings', [ChurchSettingsController::class, 'update'])
             ->middleware('permission:settings.manage');
 

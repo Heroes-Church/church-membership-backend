@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Church\UpdateChurchSettingsRequest;
 use App\Http\Resources\ChurchSettingsResource;
+use App\Support\AuditTrail;
 use App\Support\CurrentChurch;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
@@ -22,7 +24,7 @@ class ChurchSettingsController extends Controller
     ): ChurchSettingsResource {
         $church = $currentChurch->church();
         $settings = $request->safe()->except(['logo', 'remove_logo']);
-        $oldLogoPath = $church->logo_path;
+        $logoPath = null;
         $removeLogo = $request->boolean('remove_logo');
 
         if ($request->hasFile('logo')) {
@@ -37,7 +39,35 @@ class ChurchSettingsController extends Controller
             $settings['logo_path'] = null;
         }
 
-        $church->update($settings);
+        try {
+            $oldLogoPath = DB::transaction(function () use ($church, $settings) {
+                $locked = $church->newQuery()->whereKey($church->id)->lockForUpdate()->firstOrFail();
+                $previousLogo = $locked->logo_path;
+                $locked->fill($settings);
+                $after = $locked->getDirty();
+                if ($after === []) {
+                    return $previousLogo;
+                }
+
+                $before = array_intersect_key($locked->getOriginal(), $after);
+                $locked->save();
+                if (array_key_exists('logo_path', $after)) {
+                    $before['has_logo'] = $previousLogo !== null;
+                    $after['logo_action'] = $after['logo_path'] === null
+                        ? 'removed'
+                        : ($previousLogo === null ? 'added' : 'replaced');
+                    unset($before['logo_path'], $after['logo_path']);
+                }
+                AuditTrail::record('church.settings_updated', $locked, $before, $after);
+
+                return $previousLogo;
+            });
+        } catch (\Throwable $exception) {
+            if ($logoPath) {
+                Storage::disk('public')->delete($logoPath);
+            }
+            throw $exception;
+        }
 
         if ($oldLogoPath && ($request->hasFile('logo') || $removeLogo)) {
             if (! Storage::disk('public')->delete($oldLogoPath)) {

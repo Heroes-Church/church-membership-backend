@@ -23,8 +23,13 @@ class AuthService
      */
     public function register(array $data): User
     {
-        $user = User::query()->create($data);
-        $user->assignRole('Guest');
+        $user = DB::transaction(function () use ($data): User {
+            $user = User::query()->create($data);
+            $user->assignRole('Guest');
+            AuthenticationAudit::record('account.created', $user, null, 'guest_registration');
+
+            return $user;
+        });
 
         $this->sendOtp($user);
 
@@ -78,6 +83,8 @@ class AuthService
                 'zip_code' => $data['zip_code'] ?? null,
             ]);
 
+            AuthenticationAudit::record('account.created', $user, null, 'member_registration');
+
             return $user;
         });
 
@@ -97,12 +104,14 @@ class AuthService
             ->first();
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
+            AuthenticationAudit::record('auth.login_failed', $user, null, 'invalid_credentials');
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
             ]);
         }
 
         if (! $user->is_active) {
+            AuthenticationAudit::record('auth.login_failed', $user, null, 'inactive');
             throw ValidationException::withMessages([
                 'email' => [
                     'This account is inactive. '
@@ -112,12 +121,13 @@ class AuthService
         }
 
         if (! $user->email_verified_at) {
+            AuthenticationAudit::record('auth.login_failed', $user, null, 'unverified');
             throw ValidationException::withMessages([
                 'email' => ['Please verify your email address before signing in.'],
             ]);
         }
 
-        $token = $user->createToken('auth-token')->plainTextToken;
+        $token = $this->issueToken($user, 'password');
 
         return [
             'user' => $user,
@@ -144,7 +154,7 @@ class AuthService
             || ! $user->is_active
             || ! is_string($hashedOtp)
         ) {
-            $this->throwInvalidOtp();
+            $this->throwInvalidOtp($user);
         }
 
         Cache::add(
@@ -163,7 +173,7 @@ class AuthService
                 $user->forceFill(['email_verified_at' => now()])->save();
             }
 
-            $token = $user->createToken('auth-token')->plainTextToken;
+            $token = $this->issueToken($user, 'verification_code');
 
             return [
                 'user' => $user,
@@ -176,7 +186,7 @@ class AuthService
             Cache::forget($attemptsKey);
         }
 
-        $this->throwInvalidOtp();
+        $this->throwInvalidOtp($user);
     }
 
     public function resendOtp(string $email): void
@@ -198,7 +208,19 @@ class AuthService
 
     public function logout(User $user): void
     {
-        $user->currentAccessToken()?->delete();
+        DB::transaction(function () use ($user): void {
+            $user->currentAccessToken()?->delete();
+            AuthenticationAudit::record('auth.logout', $user, $user->id, 'session');
+        });
+    }
+
+    private function issueToken(User $user, string $method): string
+    {
+        return DB::transaction(function () use ($user, $method): string {
+            $token = $user->createToken('auth-token')->plainTextToken;
+            AuthenticationAudit::record('auth.login', $user, $user->id, $method);
+            return $token;
+        });
     }
 
     private function sendOtp(User $user): void
@@ -221,8 +243,9 @@ class AuthService
         Mail::to($user->email)->send(new VerificationCodeMail($otp));
     }
 
-    private function throwInvalidOtp(): never
+    private function throwInvalidOtp(?User $user): never
     {
+        AuthenticationAudit::record('auth.otp_rejected', $user, null, 'invalid_or_expired');
         throw ValidationException::withMessages([
             'otp' => ['The verification code is invalid or expired.'],
         ]);
