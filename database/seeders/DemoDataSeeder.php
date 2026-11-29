@@ -1,0 +1,185 @@
+<?php
+
+namespace Database\Seeders;
+
+use App\Models\AttendanceRecord;
+use App\Models\AttendanceSession;
+use App\Models\FamilyGroup;
+use App\Models\MemberProfile;
+use App\Models\Service;
+use App\Models\User;
+use App\Support\CurrentChurch;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
+
+class DemoDataSeeder extends Seeder
+{
+    public function run(): void
+    {
+        // Never populate a live database with demo accounts.
+        if (! app()->environment('local')) {
+            throw new \RuntimeException(
+                'Demo data can only be seeded locally.'
+            );
+        }
+
+        DB::transaction(function (): void {
+            $churchId = app(CurrentChurch::class)->id();
+
+            $admin = User::query()
+                ->where('email', 'admin@heroescims.test')
+                ->firstOrFail();
+
+            if (! $admin->hasRole('Admin')) {
+                throw new \RuntimeException(
+                    'Seed the local Admin account first.'
+                );
+            }
+
+            // Two sample families.
+            $santosFamily = FamilyGroup::query()
+                ->firstOrCreate([
+                    'name' => 'Demo Santos Family',
+                ]);
+
+            $reyesFamily = FamilyGroup::query()
+                ->firstOrCreate([
+                    'name' => 'Demo Reyes Family',
+                ]);
+
+            // Fictional member accounts.
+            $members = [
+                [
+                    'first' => 'Juan',
+                    'last' => 'Santos',
+                    'email' => 'demo.juan@heroescims.test',
+                    'family_id' => $santosFamily->id,
+                ],
+                [
+                    'first' => 'Maria',
+                    'last' => 'Santos',
+                    'email' => 'demo.maria@heroescims.test',
+                    'family_id' => $santosFamily->id,
+                ],
+                [
+                    'first' => 'Pedro',
+                    'last' => 'Santos',
+                    'email' => 'demo.pedro@heroescims.test',
+                    'family_id' => $santosFamily->id,
+                ],
+                [
+                    'first' => 'Ana',
+                    'last' => 'Reyes',
+                    'email' => 'demo.ana@heroescims.test',
+                    'family_id' => $reyesFamily->id,
+                ],
+                [
+                    'first' => 'Jose',
+                    'last' => 'Reyes',
+                    'email' => 'demo.jose@heroescims.test',
+                    'family_id' => $reyesFamily->id,
+                ],
+                [
+                    'first' => 'Elena',
+                    'last' => 'Reyes',
+                    'email' => 'demo.elena@heroescims.test',
+                    'family_id' => $reyesFamily->id,
+                ],
+            ];
+
+            $profiles = [];
+
+            foreach ($members as $data) {
+                // Never take over an existing non-demo account.
+                $user = User::query()->firstOrCreate(
+                    ['email' => $data['email']],
+                    [
+                        'name' => $data['first'] . ' ' . $data['last'],
+                        'password' => 'DemoPass123!',
+                    ]
+                );
+
+                if ($user->wasRecentlyCreated) {
+                    $user->forceFill([
+                        'email_verified_at' => now(),
+                        'is_active' => true,
+                    ])->save();
+
+                    $user->assignRole('Member');
+                } elseif (! $user->hasRole('Member')) {
+                    throw new \RuntimeException(
+                        'Demo email belongs to a non-member account.'
+                    );
+                }
+
+                $profile = MemberProfile::query()
+                    ->firstOrCreate(
+                        ['user_id' => $user->id],
+                        [
+                            'first_name' => $data['first'],
+                            'last_name' => $data['last'],
+                            'date_of_birth' => '2000-01-01',
+                            'gender' => 'Prefer not to say',
+                        ]
+                    );
+
+                // Family assignment is not mass assignable.
+                DB::table('members')
+                    ->where('id', $profile->id)
+                    ->where('church_id', $churchId)
+                    ->update([
+                        'family_group_id' => $data['family_id'],
+                        'updated_at' => now(),
+                    ]);
+
+                $profiles[] = $profile;
+            }
+
+            $service = Service::query()->firstOrCreate(
+                ['name' => 'General service']
+            );
+
+            // Open session for the attendance demonstration.
+            $openSession = AttendanceSession::query()
+                ->firstOrCreate(
+                    ['title' => 'Demo Sunday Worship'],
+                    [
+                        'service_id' => $service->id,
+                        'status' => 'open',
+                        'started_at' => now(),
+                        'started_by' => $admin->id,
+                    ]
+                );
+
+            // Four sample attendance check-ins.
+            foreach (array_slice($profiles, 0, 4) as $profile) {
+                AttendanceRecord::query()->firstOrCreate(
+                    [
+                        'attendance_session_id' => $openSession->id,
+                        'member_id' => $profile->id,
+                    ],
+                    [
+                        'checked_in_by' => $admin->id,
+                        'check_in_method' => 'manual',
+                        'checked_in_at' => now(),
+                    ]
+                );
+            }
+
+            // A second empty session for live check-in demos.
+            AttendanceSession::query()->firstOrCreate(
+                ['title' => 'Demo Evening Worship'],
+                [
+                    'service_id' => $service->id,
+                    'status' => 'open',
+                    'started_at' => now(),
+                    'started_by' => $admin->id,
+                ]
+            );
+        });
+
+        $this->command?->info(
+            'HeroesCIMS demo data seeded successfully.'
+        );
+    }
+}
