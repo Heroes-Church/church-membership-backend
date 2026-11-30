@@ -150,7 +150,7 @@ class AuthSecurityTest extends TestCase
         Mail::assertNothingSent();
     }
 
-    public function test_inactive_user_cannot_login(): void
+    public function test_inactive_user_can_login(): void
     {
         $user = User::factory()->create([
             'email' => 'inactive@example.com',
@@ -167,33 +167,27 @@ class AuthSecurityTest extends TestCase
         );
 
         $response
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('email')
-            ->assertJsonMissingPath('token');
+            ->assertOk()
+            ->assertJsonStructure(['token', 'user']);
     }
 
-    public function test_inactive_user_cannot_access_protected_api(): void
+    public function test_inactive_user_can_access_protected_api(): void
     {
         $user = User::factory()->create([
-            'is_active' => true,
+            'is_active' => false,
         ]);
 
-        // Issue a real Sanctum token before deactivation.
         $token = $user->createToken(
             'auth-token'
         )->plainTextToken;
 
-        // Simulate account deactivation.
-        $user->forceFill([
-            'is_active' => false,
-        ])->save();
-
         $this->withToken($token)
             ->getJson('/api/v1/auth/me')
-            ->assertForbidden();
+            ->assertOk()
+            ->assertJsonPath('user.id', $user->id);
     }
 
-    public function test_inactive_user_cannot_verify_otp(): void
+    public function test_inactive_user_can_verify_otp(): void
     {
         $email = 'inactive-otp@example.com';
         $user = User::factory()->unverified()->create([
@@ -212,16 +206,15 @@ class AuthSecurityTest extends TestCase
             'email' => $email,
             'otp' => $otp,
         ])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('otp')
-            ->assertJsonMissingPath('token');
+            ->assertOk()
+            ->assertJsonStructure(['token', 'user']);
 
-        $this->assertNull(
+        $this->assertNotNull(
             $user->fresh()->email_verified_at
         );
     }
 
-    public function test_inactive_user_cannot_resend_otp(): void
+    public function test_inactive_user_can_resend_otp(): void
     {
         $user = User::factory()->create([
             'email' => 'inactive-resend@example.com',
@@ -233,7 +226,7 @@ class AuthSecurityTest extends TestCase
             'email' => $user->email,
         ])->assertAccepted();
 
-        Mail::assertNothingSent();
+        Mail::assertSent(VerificationCodeMail::class);
     }
 
     public function test_active_user_can_access_protected_api(): void

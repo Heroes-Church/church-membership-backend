@@ -94,16 +94,6 @@ class AuthService
             ]);
         }
 
-        if (! $user->is_active) {
-            AuthenticationAudit::record('auth.login_failed', $user, null, 'inactive');
-            throw ValidationException::withMessages([
-                'email' => [
-                    'This account is inactive. '
-                    . 'Please contact the church administrator.',
-                ],
-            ]);
-        }
-
         if (! $user->email_verified_at) {
             AuthenticationAudit::record('auth.login_failed', $user, null, 'unverified');
             throw ValidationException::withMessages([
@@ -138,7 +128,6 @@ class AuthService
 
         if (
             (! $user && ! is_array($pendingRegistration))
-            || ($user && ! $user->is_active)
             || ! is_string($hashedOtp)
         ) {
             $this->throwInvalidOtp($user);
@@ -246,7 +235,6 @@ class AuthService
 
         if (
             ! $user
-            || ! $user->is_active
             || $user->email_verified_at
         ) {
             return;

@@ -30,7 +30,7 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('throttle:auth-resend-otp');
     });
 
-    Route::middleware('auth:sanctum', 'account.active',)->group(function (): void {
+    Route::middleware('auth:sanctum')->group(function (): void {
         Route::prefix('admin/access')->middleware(['role:Admin', 'permission:roles.manage'])->group(function (): void {
             Route::get('/', [AccessController::class, 'index']);
             Route::post('permissions', [AccessController::class, 'permission']);
