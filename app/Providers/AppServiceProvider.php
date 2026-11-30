@@ -22,6 +22,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        \Illuminate\Support\Facades\Gate::before([\App\Support\RouteAccess::class, 'allows']);
+
         RateLimiter::for('auth-register', function (Request $request) {
             return [
                 Limit::perHour(20)

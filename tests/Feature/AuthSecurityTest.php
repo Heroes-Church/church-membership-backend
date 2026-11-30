@@ -64,6 +64,28 @@ class AuthSecurityTest extends TestCase
         $this->assertNull(Cache::get('auth_otp:'.app(CurrentChurch::class)->id().':'.$email));
     }
 
+    public function test_admin_can_read_named_authentication_events(): void
+    {
+        $user = User::factory()->create(['password' => 'Password123!']);
+        $user->assignRole('Admin');
+        $credentials = ['email' => $user->email, 'password' => 'Password123!'];
+        $this->postJson('/api/v1/auth/login', array_merge($credentials, ['password' => 'incorrect']))
+            ->assertUnprocessable();
+        $this->postJson('/api/v1/auth/verify-otp', ['email' => $user->email, 'otp' => '000000'])
+            ->assertUnprocessable();
+        $token = $this->postJson('/api/v1/auth/login', $credentials)->assertOk()->json('token');
+        $this->withToken($token)->getJson('/api/v1/audit-logs')->assertOk()
+            ->assertJsonPath('data.0.action', 'auth.login')
+            ->assertJsonPath('data.0.actor_name', $user->name)
+            ->assertJsonPath('data.1.action', 'auth.otp_rejected')
+            ->assertJsonPath('data.1.actor_name', null)
+            ->assertJsonPath('data.2.action', 'auth.login_failed')
+            ->assertJsonPath('data.2.account_name', $user->name)
+            ->assertJsonPath('data.2.actor_name', null);
+        $this->withToken($token)->postJson('/api/v1/auth/logout')->assertOk();
+        $this->assertDatabaseHas('audit_logs', ['action' => 'auth.logout', 'actor_user_id' => $user->id]);
+    }
+
     public function test_unverified_user_cannot_login(): void
     {
         $this->postJson('/api/v1/auth/register', [
@@ -174,30 +196,21 @@ class AuthSecurityTest extends TestCase
     public function test_inactive_user_cannot_verify_otp(): void
     {
         $email = 'inactive-otp@example.com';
-
-        $this->postJson('/api/v1/auth/register', [
-            'name' => 'Inactive OTP User',
+        $user = User::factory()->unverified()->create([
             'email' => $email,
-            'password' => 'Password123!',
-        ])->assertCreated();
-
-        $mail = Mail::sent(
-            VerificationCodeMail::class
-        )->first();
-
-        $this->assertNotNull($mail);
-
-        $user = User::query()
-            ->where('email', $email)
-            ->firstOrFail();
-
-        $user->forceFill([
             'is_active' => false,
-        ])->save();
+        ]);
+        $otp = '123456';
+
+        Cache::put(
+            'auth_otp:'.app(CurrentChurch::class)->id().':'.$email,
+            Hash::make($otp),
+            now()->addMinutes(10)
+        );
 
         $this->postJson('/api/v1/auth/verify-otp', [
             'email' => $email,
-            'otp' => $mail->otp,
+            'otp' => $otp,
         ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('otp')

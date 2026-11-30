@@ -8,7 +8,7 @@ use App\Models\FamilyGroup;
 use App\Models\MemberProfile;
 use App\Models\Service;
 use App\Models\User;
-use App\Support\CurrentChurch;
+use App\Support\AuditTrail;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -24,8 +24,6 @@ class DemoDataSeeder extends Seeder
         }
 
         DB::transaction(function (): void {
-            $churchId = app(CurrentChurch::class)->id();
-
             $admin = User::query()
                 ->where('email', 'admin@heroescims.test')
                 ->firstOrFail();
@@ -123,14 +121,13 @@ class DemoDataSeeder extends Seeder
                         ]
                     );
 
-                // Family assignment is not mass assignable.
-                DB::table('members')
-                    ->where('id', $profile->id)
-                    ->where('church_id', $churchId)
-                    ->update([
+                if ($profile->wasRecentlyCreated) {
+                    $profile->family_group_id = $data['family_id'];
+                    $profile->save();
+                    AuditTrail::record('family.attached', $profile, ['family_group_id' => null], [
                         'family_group_id' => $data['family_id'],
-                        'updated_at' => now(),
-                    ]);
+                    ], 'demo_seeder');
+                }
 
                 $profiles[] = $profile;
             }
@@ -151,9 +148,13 @@ class DemoDataSeeder extends Seeder
                     ]
                 );
 
+            if ($openSession->wasRecentlyCreated) {
+                AuditTrail::record('attendance.opened', $openSession, [], ['status' => 'open'], 'demo_seeder');
+            }
+
             // Four sample attendance check-ins.
             foreach (array_slice($profiles, 0, 4) as $profile) {
-                AttendanceRecord::query()->firstOrCreate(
+                $record = AttendanceRecord::query()->firstOrCreate(
                     [
                         'attendance_session_id' => $openSession->id,
                         'member_id' => $profile->id,
@@ -164,10 +165,16 @@ class DemoDataSeeder extends Seeder
                         'checked_in_at' => now(),
                     ]
                 );
+                if ($record->wasRecentlyCreated) {
+                    AuditTrail::record('attendance.checked_in', $record, [], [
+                        'attendance_session_id' => $openSession->id,
+                        'member_id' => $profile->id,
+                    ], 'demo_seeder');
+                }
             }
 
             // A second empty session for live check-in demos.
-            AttendanceSession::query()->firstOrCreate(
+            $eveningSession = AttendanceSession::query()->firstOrCreate(
                 ['title' => 'Demo Evening Worship'],
                 [
                     'service_id' => $service->id,
@@ -176,6 +183,9 @@ class DemoDataSeeder extends Seeder
                     'started_by' => $admin->id,
                 ]
             );
+            if ($eveningSession->wasRecentlyCreated) {
+                AuditTrail::record('attendance.opened', $eveningSession, [], ['status' => 'open'], 'demo_seeder');
+            }
         });
 
         $this->command?->info(

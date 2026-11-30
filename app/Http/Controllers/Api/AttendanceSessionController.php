@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceSession;
 use App\Models\User;
+use App\Support\AuditTrail;
 use App\Support\CurrentChurch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -46,13 +47,18 @@ class AttendanceSessionController extends Controller
             ],
         ]);
 
-        $session = AttendanceSession::query()->create([
-            'service_id' => $data['service_id'] ?? null,
-            'title' => $data['title'],
-            'status' => 'open',
-            'started_at' => now(),
-            'started_by' => $request->user()->id,
-        ]);
+        $session = DB::transaction(function () use ($request, $data): AttendanceSession {
+            $session = AttendanceSession::query()->create([
+                'service_id' => $data['service_id'] ?? null,
+                'title' => $data['title'],
+                'status' => 'open',
+                'started_at' => now(),
+                'started_by' => $request->user()->id,
+            ]);
+            AuditTrail::record('attendance.opened', $session, [], ['status' => 'open']);
+
+            return $session;
+        });
 
         return response()->json([
             'message' => 'Attendance session created.',
@@ -165,12 +171,18 @@ class AttendanceSessionController extends Controller
                     'Member has already checked in.'
                 );
 
-                return $session->records()->create([
+                $record = $session->records()->create([
                     'member_id' => $profile->id,
                     'checked_in_by' => $request->user()->id,
                     'check_in_method' => 'manual',
                     'checked_in_at' => now(),
                 ]);
+                AuditTrail::record('attendance.checked_in', $record, [], [
+                    'attendance_session_id' => $session->id,
+                    'member_id' => $profile->id,
+                ]);
+
+                return $record;
             }
         );
 
@@ -233,6 +245,8 @@ class AttendanceSessionController extends Controller
                     'ended_at' => now(),
                     'ended_by' => $request->user()->id,
                 ]);
+
+                AuditTrail::record('attendance.closed', $session, ['status' => 'open'], ['status' => 'closed']);
 
                 return $session->refresh();
             }

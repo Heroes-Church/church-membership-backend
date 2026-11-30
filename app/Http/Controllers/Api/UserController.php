@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditTrail;
 use App\Http\Requests\User\StoreUserRequest;
 use App\Http\Requests\User\UpdateUserRequest;
 use App\Http\Requests\User\UpdateUserRoleRequest;
@@ -160,19 +161,7 @@ class UserController extends Controller
 
         // RULE 5: Member/Leader accounts must
         // have a verified email and member profile.
-        if (in_array($newRole, ['Member', 'Leader'], true)) {
-            abort_unless(
-                $user->email_verified_at !== null,
-                422,
-                'Email verification is required.'
-            );
-
-            abort_unless(
-                $user->memberProfile()->exists(),
-                422,
-                'A member profile is required.'
-            );
-        }
+        $this->userService->ensureRoleEligibility($user, $newRole);
 
         // RULE 6: Save role changes atomically.
         DB::transaction(function () use ($user, $newRole): void {
@@ -204,7 +193,15 @@ class UserController extends Controller
                 );
             }
 
+            $previousRoles = $lockedUser->getRoleNames()->sort()->values()->all();
+            if ($previousRoles === [$newRole]) {
+                return;
+            }
+
             $lockedUser->syncRoles([$newRole]);
+            AuditTrail::record('user.role_changed', $lockedUser, [
+                'roles' => $previousRoles,
+            ], ['roles' => [$newRole]]);
 
             // Revoke existing sessions after a role change.
             $lockedUser->tokens()->delete();

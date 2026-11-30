@@ -9,6 +9,7 @@ use App\Http\Requests\FamilyGroup\UpdateFamilyGroupRequest;
 use App\Http\Resources\FamilyGroupResource;
 use App\Models\FamilyGroup;
 use App\Models\MemberProfile;
+use App\Support\AuditTrail;
 use App\Support\CurrentChurch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -63,7 +64,11 @@ class FamilyGroupController extends Controller
             $group = FamilyGroup::query()->lockForUpdate()->findOrFail($familyGroup->id);
             $group->head_member_id = null;
             $group->save();
-            $group->members()->update(['family_group_id' => null]);
+            foreach ($group->members()->lockForUpdate()->get() as $profile) {
+                $profile->family_group_id = null;
+                $profile->save();
+                AuditTrail::record('family.detached', $profile, ['family_group_id' => $group->id], ['family_group_id' => null]);
+            }
             $group->delete();
         });
 
@@ -126,6 +131,11 @@ class FamilyGroupController extends Controller
                     . 'family group.'
             );
 
+            if ((int) $profile->family_group_id === (int) $familyGroup->id) {
+                return;
+            }
+
+            AuditTrail::record('family.attached', $profile, ['family_group_id' => null], ['family_group_id' => $familyGroup->id]);
             $profile->family_group_id = $familyGroup->id;
             $profile->save();
         });
@@ -168,6 +178,7 @@ class FamilyGroupController extends Controller
 
             FamilyGroup::query()->whereKey($familyGroup->id)
                 ->where('head_member_id', $profile->id)->update(['head_member_id' => null]);
+            AuditTrail::record('family.detached', $profile, ['family_group_id' => $familyGroup->id], ['family_group_id' => null]);
             $profile->family_group_id = null;
             $profile->save();
         });

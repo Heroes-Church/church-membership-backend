@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Api\AccessController;
+use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ChurchSettingsController;
 use App\Http\Controllers\Api\FamilyGroupController;
@@ -29,6 +31,19 @@ Route::prefix('v1')->group(function (): void {
     });
 
     Route::middleware('auth:sanctum', 'account.active',)->group(function (): void {
+        Route::prefix('admin/access')->middleware(['role:Admin', 'permission:roles.manage'])->group(function (): void {
+            Route::get('/', [AccessController::class, 'index']);
+            Route::post('permissions', [AccessController::class, 'permission']);
+            Route::post('roles', [AccessController::class, 'createRole']);
+            Route::put('roles/{role}', [AccessController::class, 'editRole']);
+            Route::patch('users/{user}', [AccessController::class, 'updateMember']);
+            Route::put('users/{user}/roles/{role}', [AccessController::class, 'assign']);
+            Route::delete('users/{user}/roles/{role}', [AccessController::class, 'unassign']);
+        });
+
+        Route::get('audit-logs', [AuditLogController::class, 'index'])
+            ->middleware('role:Admin');
+
         Route::patch('church-settings', [ChurchSettingsController::class, 'update'])
             ->middleware('permission:settings.manage');
 
