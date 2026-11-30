@@ -161,19 +161,7 @@ class UserController extends Controller
 
         // RULE 5: Member/Leader accounts must
         // have a verified email and member profile.
-        if (in_array($newRole, ['Member', 'Leader'], true)) {
-            abort_unless(
-                $user->email_verified_at !== null,
-                422,
-                'Email verification is required.'
-            );
-
-            abort_unless(
-                $user->memberProfile()->exists(),
-                422,
-                'A member profile is required.'
-            );
-        }
+        $this->userService->ensureRoleEligibility($user, $newRole);
 
         // RULE 6: Save role changes atomically.
         DB::transaction(function () use ($user, $newRole): void {

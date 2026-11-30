@@ -83,6 +83,11 @@ class AuthController extends Controller
     {
         return response()->json([
             'user' => new UserResource($request->user()),
+            'can_view_members' => $request->user()->can('members.view') ||
+                $request->user()->getAllPermissions()->contains(fn ($p) => str_starts_with(
+                    $p->name, \App\Support\RouteAccess::permissionPrefix($request->user(), 'GET api/v1/members')
+                )),
         ]);
     }
 }
+

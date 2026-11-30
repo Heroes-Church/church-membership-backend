@@ -32,6 +32,14 @@ class UserService
             ->paginate($perPage);
     }
 
+    public function ensureRoleEligibility(User $user, string $role): void
+    {
+        if (in_array($role, ['Member', 'Leader'], true)) {
+            abort_unless($user->email_verified_at !== null, 422, 'Email verification is required.');
+            abort_unless($user->memberProfile()->exists(), 422, 'A member profile is required.');
+        }
+    }
+
     /**
      * Create a user with the default Guest role.
      */
