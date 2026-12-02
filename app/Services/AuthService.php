@@ -254,6 +254,13 @@ class AuthService
     private function issueToken(User $user, string $method): string
     {
         return DB::transaction(function () use ($user, $method): string {
+            $user = User::query()->lockForUpdate()->findOrFail($user->id);
+            if ($user->memberProfile()->whereNotNull('archived_at')->exists()) {
+                throw ValidationException::withMessages([
+                    'email' => ['This account is deactivated.'],
+                ]);
+            }
+
             $token = $user->createToken('auth-token')->plainTextToken;
             AuthenticationAudit::record('auth.login', $user, $user->id, $method);
             return $token;

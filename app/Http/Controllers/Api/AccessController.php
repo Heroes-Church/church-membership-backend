@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Models\User;
 use App\Services\UserService;
 use App\Support\AuditTrail;
+use App\Support\CurrentChurch;
+use App\Support\FollowUpAccess;
 use App\Support\RouteAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -15,6 +17,15 @@ use Spatie\Permission\Models\Role;
 
 class AccessController
 {
+    private const FOLLOW_UP_LABELS = [
+        FollowUpAccess::VIEW_STATUS => 'View attendance and follow-up status',
+        FollowUpAccess::VIEW_DETAILS => 'View follow-up case details',
+        FollowUpAccess::MANAGE_ASSIGNED => 'Manage assigned follow-up cases',
+        FollowUpAccess::MANAGE_ALL => 'Manage all church follow-up cases',
+        FollowUpAccess::MANAGE_COVERAGE => 'Certify attendance coverage',
+        FollowUpAccess::REVIEW => 'Review referred follow-up cases',
+    ];
+
     private const LABEL = ['required', 'string', 'max:60', 'regex:/^[\pL\pN][\pL\pN _-]*$/u'];
 
     private const STANDARD_ROLES = ['Guest', 'Member', 'Leader'];
@@ -35,11 +46,24 @@ class AccessController
         foreach ($routes as $route) {
             $prefixes[RouteAccess::permissionPrefix($request->user(), $route)] = $route;
         }
-        return $this->scoped(Permission::class, $request)->get()->flatMap(function ($permission) use ($prefixes) {
+        $permissions = $this->scoped(Permission::class, $request)->get()->flatMap(function ($permission) use ($prefixes) {
             $split = strrpos($permission->name, ':') + 1;
             $route = $prefixes[substr($permission->name, 0, $split)] ?? null;
             return $route ? [ ['id' => $permission->id, 'label' => substr($permission->name, $split), 'route' => $route] ] : [];
         });
+        if ((int) $request->user()->church_id !== app(CurrentChurch::class)->id()) {
+            return $permissions;
+        }
+
+        $followUp = Permission::query()->where('guard_name', 'web')
+            ->whereIn('name', array_keys(self::FOLLOW_UP_LABELS))->orderBy('name')->get()
+            ->map(fn (Permission $permission) => [
+                'id' => $permission->id,
+                'label' => self::FOLLOW_UP_LABELS[$permission->name],
+                'route' => $permission->name,
+            ]);
+
+        return $permissions->concat($followUp);
     }
 
     public function index(Request $request)

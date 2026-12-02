@@ -10,6 +10,8 @@ use App\Http\Requests\Auth\ResendOtpRequest;
 use App\Http\Requests\Auth\VerifyOtpRequest;
 use App\Http\Resources\UserResource;
 use App\Services\AuthService;
+use App\Support\CurrentChurch;
+use App\Support\FollowUpAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -80,12 +82,44 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
+        $user = $request->user();
+
+        $effectivePermissions = [];
+        $routeChecks = [
+            'members.view' => 'GET api/v1/members/records',
+            'members.update' => 'PATCH api/v1/members/records/{memberProfile}',
+            'members.create' => 'POST api/v1/members/records',
+            'members.archive' => 'PATCH api/v1/members/records/{memberProfile}/archive',
+            'members.restore' => 'PATCH api/v1/members/records/{memberProfile}/restore',
+        ];
+
+        foreach ($routeChecks as $permission => $route) {
+            $standard = $user->can($permission);
+            $routeSpecific = $user->getAllPermissions()->contains(fn ($p) => str_starts_with(
+                $p->name,
+                \App\Support\RouteAccess::permissionPrefix($user, $route)
+            ));
+
+            if ($standard || $routeSpecific) {
+                $effectivePermissions[] = $permission;
+            }
+        }
+
+        if ((int) $user->church_id === app(CurrentChurch::class)->id()) {
+            foreach (FollowUpAccess::PERMISSIONS as $permission) {
+                if ($user->can($permission)) {
+                    $effectivePermissions[] = $permission;
+                }
+            }
+        }
+
         return response()->json([
-            'user' => new UserResource($request->user()),
-            'can_view_members' => $request->user()->can('members.view') ||
-                $request->user()->getAllPermissions()->contains(fn ($p) => str_starts_with(
-                    $p->name, \App\Support\RouteAccess::permissionPrefix($request->user(), 'GET api/v1/members')
+            'user' => new UserResource($user),
+            'can_view_members' => $user->can('members.view') ||
+                $user->getAllPermissions()->contains(fn ($p) => str_starts_with(
+                    $p->name, \App\Support\RouteAccess::permissionPrefix($user, 'GET api/v1/members')
                 )),
+            'effective_permissions' => $effectivePermissions,
         ]);
     }
 }

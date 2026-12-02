@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\FollowUpAccess;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -12,6 +13,40 @@ use Tests\TestCase;
 class AdminRouteAccessTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_follow_up_permissions_are_discoverable_and_assignable_through_custom_roles(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $admin = User::factory()->create()->assignRole('Admin');
+        $staff = User::factory()->create()->givePermissionTo('profile.view-own');
+        $member = $staff->memberProfile()->create(['first_name' => 'Fixture', 'last_name' => 'Member']);
+        $base = '/api/v1/admin/access';
+        Sanctum::actingAs($admin);
+
+        $catalog = collect($this->getJson($base)->assertOk()->json('permissions'))->keyBy('route');
+        foreach (FollowUpAccess::PERMISSIONS as $ability) {
+            $this->assertTrue($catalog->has($ability));
+            $this->assertFalse($admin->can($ability));
+        }
+        $view = $this->postJson("$base/permissions", [
+            'label' => 'Read records', 'route' => 'GET api/v1/members/records',
+        ])->assertOk()->json('id');
+        $role = $this->postJson("$base/roles", ['label' => 'Follow-up monitor'])->assertOk()->json('id');
+        $this->putJson("$base/roles/$role", ['permissions' => [$view, $catalog[FollowUpAccess::VIEW_STATUS]['id']]])
+            ->assertNoContent();
+        $this->putJson("$base/users/$staff->id/roles/$role")->assertNoContent();
+        $this->assertTrue($staff->fresh()->hasDirectPermission('profile.view-own'));
+
+        Sanctum::actingAs($staff->fresh());
+        $me = $this->getJson('/api/v1/auth/me')->assertOk()->json('effective_permissions');
+        $this->assertContains(FollowUpAccess::VIEW_STATUS, $me);
+        $this->assertNotContains(FollowUpAccess::MANAGE_ALL, $me);
+        $this->getJson('/api/v1/members/records?include_follow_up=1')->assertOk();
+        $this->getJson("/api/v1/members/records/$member->id/attendance-summary")->assertOk();
+        $this->postJson("/api/v1/members/records/$member->id/follow-ups")->assertForbidden();
+        $this->getJson('/api/v1/member-follow-ups')->assertForbidden();
+        $this->getJson($base)->assertForbidden();
+    }
 
     public function test_custom_permission_applies_only_to_the_selected_endpoint(): void
     {

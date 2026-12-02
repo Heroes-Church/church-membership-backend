@@ -46,6 +46,7 @@ class MemberProfile extends Model
         'city_municipality',
         'barangay',
         'street_address',
+        'email',
         'zip_code',
     ];
 
@@ -53,7 +54,19 @@ class MemberProfile extends Model
     {
         return [
             'date_of_birth' => 'date',
+            'archived_at' => 'datetime',
+            'restored_at' => 'datetime',
         ];
+    }
+
+    public function archivedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'archived_by');
+    }
+
+    public function restoredBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'restored_by');
     }
 
     public function user(): BelongsTo
@@ -64,5 +77,10 @@ class MemberProfile extends Model
     public function familyGroup(): BelongsTo
     {
         return $this->belongsTo(FamilyGroup::class);
+    }
+
+    public function membershipStatus(): BelongsTo
+    {
+        return $this->belongsTo(MemberStatus::class, 'member_status_id');
     }
 }
