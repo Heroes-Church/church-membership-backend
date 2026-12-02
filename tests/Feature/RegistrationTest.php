@@ -69,7 +69,7 @@ class RegistrationTest extends TestCase
         ])->assertAccepted();
 
         $this->assertDatabaseMissing('users', ['email' => $email]);
-        $this->assertDatabaseMissing('member_profiles', [
+        $this->assertDatabaseMissing('members', [
             'first_name' => 'Juan',
             'last_name' => 'Dela Cruz',
         ]);
@@ -140,7 +140,7 @@ class RegistrationTest extends TestCase
             $existingUser->fresh()->name
         );
         $this->assertNotNull($existingUser->fresh()->email_verified_at);
-        $this->assertDatabaseHas('member_profiles', [
+        $this->assertDatabaseHas('members', [
             'user_id' => $existingUser->id,
             'first_name' => 'New',
             'last_name' => 'Signup',

@@ -6,6 +6,8 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ChurchSettingsController;
 use App\Http\Controllers\Api\FamilyGroupController;
 use App\Http\Controllers\Api\MemberController;
+use App\Http\Controllers\Api\MemberFollowUpController;
+use App\Http\Controllers\Api\MemberRecordController;
 use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AttendanceSessionController;
@@ -52,10 +54,48 @@ Route::prefix('v1')->group(function (): void {
             Route::get('me', [AuthController::class, 'me']);
         });
 
+        Route::middleware('permission:members.view')->prefix('members/records')->group(function (): void {
+            Route::get('/', [MemberRecordController::class, 'index']);
+            Route::get('{memberProfile}', [MemberRecordController::class, 'show']);
+        });
+
+        Route::prefix('members/records/{member}')->whereNumber('member')->group(function (): void {
+            Route::get('attendance-summary', [MemberFollowUpController::class, 'summary']);
+            Route::post('follow-ups', [MemberFollowUpController::class, 'store']);
+            Route::get('follow-up-deferrals', [MemberFollowUpController::class, 'deferrals']);
+            Route::post('follow-up-deferrals', [MemberFollowUpController::class, 'defer']);
+        });
+
+        Route::prefix('member-follow-ups')->group(function (): void {
+            Route::get('/', [MemberFollowUpController::class, 'index']);
+            Route::get('{case}', [MemberFollowUpController::class, 'show'])->whereNumber('case');
+            Route::get('{case}/attempts', [MemberFollowUpController::class, 'attempts'])->whereNumber('case');
+            Route::post('{case}/attempts', [MemberFollowUpController::class, 'recordAttempt'])->whereNumber('case');
+            Route::patch('{case}/assignment', [MemberFollowUpController::class, 'assign'])->whereNumber('case');
+            Route::patch('{case}/status', [MemberFollowUpController::class, 'status'])->whereNumber('case');
+            Route::post('{case}/refer', [MemberFollowUpController::class, 'refer'])->whereNumber('case');
+            Route::post('{case}/resolve', [MemberFollowUpController::class, 'resolve'])->whereNumber('case');
+        });
+
+        Route::get('attendance/monitoring-periods', [MemberFollowUpController::class, 'coverageIndex']);
+        Route::post('attendance/monitoring-periods', [MemberFollowUpController::class, 'certifyCoverage']);
+
         Route::middleware('permission:members.view')->group(function (): void {
             Route::get('members', [MemberController::class, 'index']);
             Route::get('members/{user}', [MemberController::class, 'show']);
         });
+
+        Route::post('members/records', [MemberRecordController::class, 'store'])
+            ->middleware('permission:members.create');
+
+        Route::patch('members/records/{memberProfile}', [MemberRecordController::class, 'update'])
+            ->middleware('permission:members.update');
+
+        Route::patch('members/records/{memberProfile}/archive', [MemberRecordController::class, 'archive'])
+            ->middleware('permission:members.archive');
+
+        Route::patch('members/records/{memberProfile}/restore', [MemberRecordController::class, 'restore'])
+            ->middleware('permission:members.restore');
 
         Route::patch('members/{user}', [MemberController::class, 'update'])
             ->middleware('permission:members.update');

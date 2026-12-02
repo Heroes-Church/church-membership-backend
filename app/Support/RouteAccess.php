@@ -10,7 +10,8 @@ final class RouteAccess
 {
     // Account administration and platform operations have separate safeguards.
     private const FUNCTIONS = [
-        'members.view', 'members.update', 'family-groups.view',
+        'members.view', 'members.update', 'members.create', 'members.archive',
+        'members.restore', 'family-groups.view',
         'family-groups.manage', 'attendance.manage', 'settings.manage',
     ];
 

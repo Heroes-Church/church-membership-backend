@@ -15,7 +15,7 @@ class MemberController extends Controller
     {
         $members = User::query()
             ->role('Member')
-            ->whereHas('memberProfile')
+            ->whereHas('memberProfile', fn ($query) => $query->whereNull('archived_at'))
             ->with('memberProfile')
             ->latest('id')
             ->paginate(15);
