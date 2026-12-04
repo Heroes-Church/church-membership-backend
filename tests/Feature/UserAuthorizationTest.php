@@ -4,7 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\RefreshDatabase;
 use Override;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;

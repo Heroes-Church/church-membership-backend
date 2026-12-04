@@ -47,4 +47,9 @@ class Church extends Model
     {
         return $this->hasMany(FamilyGroup::class);
     }
+
+    public function ministries(): HasMany
+    {
+        return $this->hasMany(Ministry::class);
+    }
 }

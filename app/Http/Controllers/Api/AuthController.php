@@ -12,6 +12,8 @@ use App\Http\Resources\UserResource;
 use App\Services\AuthService;
 use App\Support\CurrentChurch;
 use App\Support\FollowUpAccess;
+use App\Support\MembershipEnrollmentAccess;
+use App\Support\MinistryAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -83,6 +85,8 @@ class AuthController extends Controller
     public function me(Request $request): JsonResponse
     {
         $user = $request->user();
+        abort_if(! app()->environment(['local', 'testing']) && $user->hasRole('Developer', 'web'),
+            403, 'Developer access is unavailable in this environment.');
 
         $effectivePermissions = [];
         $routeChecks = [
@@ -106,20 +110,69 @@ class AuthController extends Controller
         }
 
         if ((int) $user->church_id === app(CurrentChurch::class)->id()) {
-            foreach (FollowUpAccess::PERMISSIONS as $permission) {
+            $centralPermissions = [
+                ...array_keys(MinistryAccess::LABELS), MinistryAccess::CHURCH_WIDE,
+                'attendance.sessions.view', 'attendance.sessions.manage', 'attendance.check-in.record',
+                'attendance.visitors.register', 'attendance.records.correct', 'attendance.credentials.issue',
+                'attendance.credentials.revoke', 'attendance.reports.view', 'settings.manage', 'roles.manage',
+            ];
+            foreach ([...$centralPermissions, ...FollowUpAccess::PERMISSIONS, ...array_keys(MembershipEnrollmentAccess::LABELS + MembershipEnrollmentAccess::MANAGEMENT_LABELS + MembershipEnrollmentAccess::IDENTITY_LABELS)] as $permission) {
                 if ($user->can($permission)) {
                     $effectivePermissions[] = $permission;
                 }
             }
         }
 
+        $ministryReady = MinistryAccess::schemaReady();
+        $canViewMinistries = $ministryReady && $user->can('access', [\App\Models\Ministry::class, 'ministries.view']);
+        $canCreateMinistries = $ministryReady && $user->can('access', [\App\Models\Ministry::class, 'ministries.create']);
+        $canAccessMinistries = $canViewMinistries || $canCreateMinistries;
+        $ministryEntryActions = [];
+        if ($ministryReady && MinistryAccess::eligible($user)) {
+            foreach (['ministries.members.assign', 'ministries.interests.create'] as $action) {
+                $ministryEntryActions[$action] = $user->can('access', [\App\Models\Ministry::class, $action]);
+            }
+        }
+
+        $canViewMemberDirectory = $user->can('members.view')
+            || $user->getAllPermissions()->contains(fn ($p) => str_starts_with(
+                $p->name, \App\Support\RouteAccess::permissionPrefix($user, 'GET api/v1/members')
+            ));
+        $canViewMembers = $canViewMemberDirectory
+            || $user->getAllPermissions()->contains(fn ($p) => str_starts_with(
+                $p->name, \App\Support\RouteAccess::permissionPrefix($user, 'GET api/v1/members/records')
+            ));
+
+        $protectedRoles = array_values(array_intersect(['Developer', 'Superadmin', 'Admin'], $user->getRoleNames()->all()));
+
         return response()->json([
             'user' => new UserResource($user),
-            'can_view_members' => $user->can('members.view') ||
-                $user->getAllPermissions()->contains(fn ($p) => str_starts_with(
-                    $p->name, \App\Support\RouteAccess::permissionPrefix($user, 'GET api/v1/members')
-                )),
+            'can_access_ministries' => $canAccessMinistries,
+            'can_view_members' => $canViewMembers,
             'effective_permissions' => $effectivePermissions,
+            'modules' => [
+                'members' => $canViewMembers,
+                'ministries' => $canAccessMinistries,
+                'ministry_detail' => $canViewMinistries,
+                'ministry_create' => $canCreateMinistries,
+                'ministry_operations' => in_array(true, $ministryEntryActions, true),
+                'church_id' => \App\Services\AttendanceIdentityService::eligibleForOwnId($user)
+                    && $user->memberProfile()->whereNull('archived_at')->exists(),
+                'attendance_member_picker' => $canViewMemberDirectory && $user->can('attendance.check-in.record'),
+                'attendance_kiosk' => (int) $user->church_id === app(CurrentChurch::class)->id()
+                    && $user->can('attendance.sessions.view') && $user->can('attendance.check-in.record'),
+                'attendance_kiosk_manual' => $user->can('members.view') && $user->can('attendance.check-in.record'),
+                'attendance' => $user->canAny([
+                    'attendance.sessions.view', 'attendance.sessions.manage',
+                ]),
+                'visitors' => $user->can('attendance.visitors.register')
+                    || $user->can(\App\Support\MembershipEnrollmentAccess::VIEW),
+                'audit' => $user->hasRole('Admin', 'web'),
+                'access_management' => $user->can('manage-church-roles'),
+                'settings' => $user->can('settings.manage'),
+            ],
+            'ministry_entry_actions' => (object) $ministryEntryActions,
+            'protected_roles' => $protectedRoles,
         ]);
     }
 }

@@ -4,10 +4,12 @@ namespace App\Services;
 
 use App\Mail\VerificationCodeMail;
 use App\Models\User;
+use App\Models\VisitorProfile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use App\Support\CurrentChurch;
 
@@ -87,7 +89,14 @@ class AuthService
             ->where('email', $credentials['email'])
             ->first();
 
-        if (! $user || ! Hash::check($credentials['password'], $user->password)) {
+        if ($user && ! app()->environment(['local', 'testing']) && $user->hasRole('Developer', 'web')) {
+            AuthenticationAudit::record('auth.login_failed', $user, null, 'developer_role_in_production');
+            throw ValidationException::withMessages([
+                'email' => ['The provided credentials are incorrect.'],
+            ]);
+        }
+
+        if (! $user || $user->activation_pending_at || ! Hash::check($credentials['password'], $user->password)) {
             AuthenticationAudit::record('auth.login_failed', $user, null, 'invalid_credentials');
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
@@ -127,7 +136,9 @@ class AuthService
         $hashedOtp = Cache::get($otpKey);
 
         if (
-            (! $user && ! is_array($pendingRegistration))
+            $user?->activation_pending_at
+            || $user?->email_verified_at
+            || (! $user && ! is_array($pendingRegistration))
             || ! is_string($hashedOtp)
         ) {
             $this->throwInvalidOtp($user);
@@ -152,7 +163,7 @@ class AuthService
                         ->lockForUpdate()
                         ->first();
 
-                    if ($user && $user->email_verified_at) {
+                    if ($user && ($user->email_verified_at || $user->activation_pending_at)) {
                         throw ValidationException::withMessages([
                             'email' => ['This email address is already in use.'],
                         ]);
@@ -178,8 +189,6 @@ class AuthService
                             [],
                             $pendingRegistration['member_profile']
                         );
-                    } else {
-                        $user->memberProfile()->delete();
                     }
 
                     AuthenticationAudit::record(
@@ -192,13 +201,24 @@ class AuthService
                     );
 
                     $user->forceFill(['email_verified_at' => now()])->save();
+                    // Registration audit evidence supports backfill during a staged schema rollout.
+                    if (Schema::hasTable('visitor_profiles')) {
+                        VisitorProfile::recordRegistration($user, $user->email_verified_at);
+                    }
 
                     return $user;
                 });
 
                 Cache::forget($this->pendingRegistrationCacheKey($data['email']));
-            } elseif (! $user->email_verified_at) {
-                $user->forceFill(['email_verified_at' => now()])->save();
+            } else {
+                $user = DB::transaction(function () use ($user): User {
+                    $locked = User::query()->lockForUpdate()->findOrFail($user->id);
+                    if ($locked->activation_pending_at || $locked->email_verified_at) {
+                        $this->throwInvalidOtp($locked);
+                    }
+                    $locked->forceFill(['email_verified_at' => now()])->save();
+                    return $locked;
+                });
             }
 
             $token = $this->issueToken($user, 'verification_code');
@@ -219,6 +239,9 @@ class AuthService
 
     public function resendOtp(string $email): void
     {
+        if (User::query()->where('email', $email)->whereNotNull('activation_pending_at')->exists()) {
+            return;
+        }
         $pendingRegistration = Cache::get(
             $this->pendingRegistrationCacheKey($email)
         );
@@ -255,7 +278,7 @@ class AuthService
     {
         return DB::transaction(function () use ($user, $method): string {
             $user = User::query()->lockForUpdate()->findOrFail($user->id);
-            if ($user->memberProfile()->whereNotNull('archived_at')->exists()) {
+            if ($user->activation_pending_at || $user->memberProfile()->whereNotNull('archived_at')->exists()) {
                 throw ValidationException::withMessages([
                     'email' => ['This account is deactivated.'],
                 ]);
@@ -270,6 +293,9 @@ class AuthService
     private function stageRegistration(array $registration): void
     {
         $email = $registration['email'];
+        if (User::query()->where('email', $email)->whereNotNull('activation_pending_at')->exists()) {
+            throw ValidationException::withMessages(['email' => ['This email address is already in use.']]);
+        }
         $registration['password'] = Hash::make($registration['password']);
 
         Cache::put(

@@ -34,8 +34,8 @@ class UserController extends Controller
             'User not found.'
         );
 
-        abort_if($target->hasRole('Superadmin'),
-            403, 'Superadmin accounts cannot be updated here.'
+        abort_if($target->hasAnyRole(['Superadmin', 'Developer']),
+            403, 'Protected accounts cannot be updated here.'
         );
 
         abort_if($target->hasRole('Admin') && ! $actor->hasRole('Superadmin'),
@@ -123,6 +123,8 @@ class UserController extends Controller
     {
         $actor = $request->user(); 
         $newRole = $request->validated('role');
+        abort_unless($actor->hasAnyRole(['Admin', 'Superadmin']), 403,
+            'Changing main account roles requires protected administration.');
 
         // RULE 1: Users cannot change their own role.
         abort_if(
@@ -141,9 +143,9 @@ class UserController extends Controller
         // Provisioning and recovery must use a separate
         // trusted administrative process.
         abort_if(
-            $user->hasRole('Superadmin'),
+            $user->hasAnyRole(['Superadmin', 'Developer']),
             403,
-            'Superadmin accounts cannot be modified here.'
+            'Protected accounts cannot be modified here.'
         );
 
         // RULE 4: Only Superadmin can assign Admin
@@ -164,19 +166,22 @@ class UserController extends Controller
         $this->userService->ensureRoleEligibility($user, $newRole);
 
         // RULE 6: Save role changes atomically.
-        DB::transaction(function () use ($user, $newRole): void {
+        DB::transaction(function () use ($actor, $user, $newRole): void {
             // Lock the target user to serialize role changes.
             $lockedUser = User::query()
                 ->whereKey($user->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
+            abort_if($lockedUser->activation_pending_at, 409, 'Wait for the visitor to activate this account before changing access.');
 
             // Recheck the role under the lock.
             abort_if(
-                $lockedUser->hasRole('Superadmin'),
+                $lockedUser->hasAnyRole(['Superadmin', 'Developer']),
                 403,
-                'Superadmin accounts cannot be modified here.'
+                'Protected accounts cannot be modified here.'
             );
+            abort_if($lockedUser->hasRole('Admin') && !$actor->hasRole('Superadmin'),
+                403, 'Only Superadmin can manage Admin roles.');
 
             // Prevent removing an Admin role if it is
             // the final Admin for this church.
@@ -194,14 +199,17 @@ class UserController extends Controller
             }
 
             $previousRoles = $lockedUser->getRoleNames()->sort()->values()->all();
-            if ($previousRoles === [$newRole]) {
+            $nextRoles = $lockedUser->roles->reject(fn ($role) => in_array(
+                $role->name, ['Admin', 'Leader', 'Member', 'Guest'], true
+            ))->pluck('name')->push($newRole)->sort()->values()->all();
+            if ($previousRoles === $nextRoles) {
                 return;
             }
 
-            $lockedUser->syncRoles([$newRole]);
+            $lockedUser->syncRoles($nextRoles);
             AuditTrail::record('user.role_changed', $lockedUser, [
                 'roles' => $previousRoles,
-            ], ['roles' => [$newRole]]);
+            ], ['roles' => $nextRoles]);
 
             // Revoke existing sessions after a role change.
             $lockedUser->tokens()->delete();

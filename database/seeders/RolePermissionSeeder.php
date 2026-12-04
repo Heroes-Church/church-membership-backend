@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Support\MinistryAccess;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -28,11 +29,21 @@ class RolePermissionSeeder extends Seeder
             'family-groups.manage',
             'settings.manage',
             'attendance.manage',
+            'attendance.sessions.view',
+            'attendance.sessions.manage',
+            'attendance.check-in.record',
+            'attendance.visitors.register',
+            'attendance.records.correct',
+            'attendance.credentials.issue',
+            'attendance.credentials.revoke',
+            'attendance.reports.view',
 
             // New permissions
             'profile.view-own',
             'profile.update-own',
             'platform.manage',
+            MinistryAccess::CHURCH_WIDE,
+            ...array_keys(MinistryAccess::LABELS),
         ];
 
         foreach ($permissionNames as $name) {
@@ -44,11 +55,16 @@ class RolePermissionSeeder extends Seeder
         $leader = Role::findOrCreate('Leader', 'web');
         $member = Role::findOrCreate('Member', 'web');
         $guest = Role::findOrCreate('Guest', 'web');
+
+        $developer = null;
+        if (app()->environment(['local', 'testing'])) {
+            $developer = Role::findOrCreate('Developer', 'web');
+        }
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         
         // Superadmin: platform and church administration.
         // Destructive deletion remains disabled.
-        $superadmin->syncPermissions(
+        $this->provisionNewRole($superadmin,
             array_values(array_diff(
                 $permissionNames,
                 ['users.delete']
@@ -56,7 +72,7 @@ class RolePermissionSeeder extends Seeder
         );
 
         // Admin: church administration, not platform control.
-        $admin->syncPermissions([
+        $this->provisionNewRole($admin, [
             'users.view',
             'users.create',
             'users.update',
@@ -70,23 +86,52 @@ class RolePermissionSeeder extends Seeder
             'family-groups.manage',
             'settings.manage',
             'attendance.manage',
+            'attendance.sessions.view',
+            'attendance.sessions.manage',
+            'attendance.check-in.record',
+            'attendance.visitors.register',
+            'attendance.records.correct',
+            'attendance.credentials.issue',
+            'attendance.credentials.revoke',
+            'attendance.reports.view',
+            'ministries.church-wide',
+            'ministries.view',
+            'ministries.create',
+            'ministries.update',
+            'ministries.deactivate',
+            'ministries.members.view',
+            'ministries.members.assign',
+            'ministries.members.update',
+            'ministries.members.remove',
+            'ministries.leaders.view',
+            'ministries.leaders.assign',
+            'ministries.interests.view',
+            'ministries.interests.create',
+            'ministries.interests.update',
             'profile.view-own',
             'profile.update-own',
         ]);
+
+        if ($developer) {
+            $this->provisionNewRole($developer, array_values(array_diff(
+                $permissionNames,
+                ['users.delete', 'platform.manage']
+            )));
+        }
 
         // Leader: temporarily limited until assigned-group
         // authorization is implemented and tested.
-        $leader->syncPermissions([
+        $this->provisionNewRole($leader, [
             'profile.view-own',
             'profile.update-own',
         ]);
 
-        $member->syncPermissions([
+        $this->provisionNewRole($member, [
             'profile.view-own',
             'profile.update-own',
         ]);
 
-        $guest->syncPermissions([
+        $this->provisionNewRole($guest, [
             'profile.view-own',
             'profile.update-own',
         ]);
@@ -106,5 +151,12 @@ class RolePermissionSeeder extends Seeder
         }
 
         app(PermissionRegistrar::class)->forgetCachedPermissions();
+    }
+
+    private function provisionNewRole(Role $role, array $permissions): void
+    {
+        if ($role->wasRecentlyCreated) {
+            $role->givePermissionTo($permissions);
+        }
     }
 }

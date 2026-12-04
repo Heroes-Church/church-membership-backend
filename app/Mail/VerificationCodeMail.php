@@ -12,7 +12,7 @@ class VerificationCodeMail extends Mailable
 {
     use Queueable, SerializesModels;
 
-    public function __construct(public readonly string $otp) {}
+    public function __construct(public readonly string $otp, public readonly bool $visitorActivation = false) {}
 
     public function envelope(): Envelope
     {

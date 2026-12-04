@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\AttendanceSession;
 use App\Models\User;
 use App\Support\FollowUpAccess;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use RuntimeException;

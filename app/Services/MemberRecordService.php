@@ -103,7 +103,7 @@ class MemberRecordService
                 409, 'You cannot deactivate your own account.');
 
             $account = $profile->user()->lockForUpdate()->first();
-            abort_if($account?->hasRole('Superadmin') ||
+            abort_if($account?->hasAnyRole(['Superadmin', 'Developer']) ||
                 ($account?->hasRole('Admin') && ! auth()->user()?->hasRole('Superadmin')),
                 403, 'You cannot deactivate this administrator account.');
 

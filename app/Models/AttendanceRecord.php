@@ -12,6 +12,7 @@ class AttendanceRecord extends Model
 
     protected $fillable = [
         'attendance_session_id',
+        'attendance_identity_id',
         'member_id',
         'checked_in_by',
         'check_in_method',
@@ -47,6 +48,11 @@ class AttendanceRecord extends Model
     public function member(): BelongsTo
     {
         return $this->belongsTo(MemberProfile::class, 'member_id');
+    }
+
+    public function attendanceIdentity(): BelongsTo
+    {
+        return $this->belongsTo(AttendanceIdentity::class, 'attendance_identity_id');
     }
 
     public function checkedInBy(): BelongsTo

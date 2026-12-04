@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Support\FollowUpAccess;
 use Database\Seeders\RolePermissionSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;

@@ -7,10 +7,19 @@ use App\Http\Controllers\Api\ChurchSettingsController;
 use App\Http\Controllers\Api\FamilyGroupController;
 use App\Http\Controllers\Api\MemberController;
 use App\Http\Controllers\Api\MemberFollowUpController;
+use App\Http\Controllers\Api\MembershipEnrollmentController;
+use App\Http\Controllers\Api\MembershipWorkflowRevisionController;
 use App\Http\Controllers\Api\MemberRecordController;
+use App\Http\Controllers\Api\MinistryController;
+use App\Http\Middleware\AuthorizeMinistry;
+use App\Http\Controllers\Api\MinistryRoleAssignmentController;
 use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\VisitorIdentityController;
+use App\Http\Middleware\RequireActivatedAccount;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AttendanceSessionController;
+use App\Http\Controllers\Api\AttendanceIdentityController;
+use App\Http\Controllers\Api\AttendanceQrController;
 
 Route::prefix('v1')->group(function (): void {
     Route::get('church-settings', [ChurchSettingsController::class, 'show']);
@@ -30,10 +39,82 @@ Route::prefix('v1')->group(function (): void {
 
         Route::post('resend-otp', [AuthController::class, 'resendOtp'])
             ->middleware('throttle:auth-resend-otp');
+        Route::post('visitor-activation/resend', [VisitorIdentityController::class, 'resume'])
+            ->middleware('throttle:auth-resend-otp');
+        Route::post('visitor-activation/complete', [VisitorIdentityController::class, 'activate'])
+            ->middleware('throttle:auth-verify-otp');
     });
 
-    Route::middleware('auth:sanctum')->group(function (): void {
-        Route::prefix('admin/access')->middleware(['role:Admin', 'permission:roles.manage'])->group(function (): void {
+    Route::middleware(['auth:sanctum', RequireActivatedAccount::class])->group(function (): void {
+        Route::prefix('ministries')
+            ->controller(MinistryController::class)->group(function (): void {
+                Route::get('/', 'index')->middleware(AuthorizeMinistry::class.':ministries.view');
+                Route::post('/', 'store')->middleware(AuthorizeMinistry::class.':ministries.create');
+                Route::prefix('{ministry}')->whereNumber('ministry')->group(function (): void {
+                    Route::get('/', 'show')->middleware(AuthorizeMinistry::class.':ministries.view');
+                    Route::patch('/', 'update')->middleware(AuthorizeMinistry::class.':ministries.update');
+                    Route::patch('status', 'update')->name('ministries.status')->middleware(AuthorizeMinistry::class.':ministries.deactivate');
+                    Route::get('members', 'members')->middleware(AuthorizeMinistry::class.':ministries.members.view');
+                    Route::get('eligible-members', 'eligibleMembers');
+                    Route::post('members', 'assign')->middleware(AuthorizeMinistry::class.':ministries.members.assign');
+                    Route::patch('members/{assignment}', 'updateAssignment')->whereNumber('assignment')->middleware(AuthorizeMinistry::class.':ministries.members.update');
+                    Route::delete('members/{assignment}', 'endAssignment')->whereNumber('assignment')->middleware(AuthorizeMinistry::class.':ministries.members.remove');
+                    Route::get('interests', 'interests')->middleware(AuthorizeMinistry::class.':ministries.interests.view');
+                    Route::post('interests', 'createInterest')->middleware(AuthorizeMinistry::class.':ministries.interests.create');
+                    Route::patch('interests/{interest}', 'updateInterest')->whereNumber('interest')->middleware(AuthorizeMinistry::class.':ministries.interests.update');
+                });
+            });
+        Route::prefix('ministries/{ministry}/role-assignments')->whereNumber('ministry')
+            ->controller(MinistryRoleAssignmentController::class)->group(function (): void {
+                Route::get('/', 'index')->middleware(AuthorizeMinistry::class.':ministries.leaders.view');
+                Route::get('options', 'options')->middleware(AuthorizeMinistry::class.':ministries.leaders.assign');
+                Route::post('/', 'store')->middleware(AuthorizeMinistry::class.':ministries.leaders.assign');
+                Route::delete('{scope}', 'destroy')->whereNumber('scope')->middleware(AuthorizeMinistry::class.':ministries.leaders.assign');
+            });
+
+        Route::get('auth/visitor-link-requests', [VisitorIdentityController::class, 'inbox']);
+        Route::post('auth/visitor-link-requests/{operation}/respond', [VisitorIdentityController::class, 'respond'])->whereNumber('operation');
+        Route::get('visitors', [MembershipEnrollmentController::class, 'visitors']);
+        Route::post('visitors', [MembershipEnrollmentController::class, 'storeVisitor']);
+        Route::get('visitors/duplicate-candidates', [MembershipEnrollmentController::class, 'duplicateCandidates']);
+        Route::prefix('visitors/{visitor}')->whereNumber('visitor')->group(function (): void {
+            Route::get('/', [MembershipEnrollmentController::class, 'visitor']);
+            Route::patch('/', [MembershipEnrollmentController::class, 'updateVisitor']);
+            Route::patch('archive', [MembershipEnrollmentController::class, 'archiveVisitor']);
+            Route::patch('restore', [MembershipEnrollmentController::class, 'restoreVisitor']);
+            Route::patch('classification', [MembershipEnrollmentController::class, 'classify']);
+            Route::post('willingness', [MembershipEnrollmentController::class, 'willingness']);
+            Route::post('enrollments', [MembershipEnrollmentController::class, 'enroll']);
+            Route::post('account/provision', [VisitorIdentityController::class, 'provision']);
+            Route::post('account/resend', [VisitorIdentityController::class, 'resendForVisitor']);
+            Route::get('account/candidates', [VisitorIdentityController::class, 'candidates'])->middleware('throttle:30,1');
+            Route::post('account/links', [VisitorIdentityController::class, 'requestLink'])->middleware('throttle:20,1');
+            Route::get('account/history', [VisitorIdentityController::class, 'history']);
+            Route::post('account/operations/{operation}/approve', [VisitorIdentityController::class, 'approve'])->whereNumber('operation');
+            Route::post('account/operations/{operation}/cancel', [VisitorIdentityController::class, 'cancel'])->whereNumber('operation');
+        });
+        Route::get('membership-process/board', [MembershipEnrollmentController::class, 'board']);
+        Route::prefix('membership-process/revisions')->group(function (): void {
+            Route::get('/', [MembershipWorkflowRevisionController::class, 'index']);
+            Route::post('/', [MembershipWorkflowRevisionController::class, 'store']);
+            Route::prefix('{revision}')->whereNumber('revision')->group(function (): void {
+                Route::get('/', [MembershipWorkflowRevisionController::class, 'show']);
+                Route::patch('/', [MembershipWorkflowRevisionController::class, 'update']);
+                Route::get('history', [MembershipWorkflowRevisionController::class, 'history']);
+                Route::post('validate', [MembershipWorkflowRevisionController::class, 'validateDefinition']);
+                Route::post('activate', [MembershipWorkflowRevisionController::class, 'activate']);
+            });
+        });
+        Route::get('membership-enrollments/review-queue', [MembershipEnrollmentController::class, 'reviewQueue']);
+        Route::prefix('membership-enrollments/{enrollment}')->whereNumber('enrollment')->group(function (): void {
+            Route::get('/', [MembershipEnrollmentController::class, 'show']);
+            Route::get('history', [MembershipEnrollmentController::class, 'history']);
+            Route::patch('assignment', [MembershipEnrollmentController::class, 'assign']);
+            Route::post('verifications', [MembershipEnrollmentController::class, 'verify']);
+            Route::post('transitions', [MembershipEnrollmentController::class, 'transition']);
+            Route::post('referral', [MembershipEnrollmentController::class, 'refer']);
+        });
+        Route::prefix('admin/access')->middleware('can:manage-church-roles')->group(function (): void {
             Route::get('/', [AccessController::class, 'index']);
             Route::post('permissions', [AccessController::class, 'permission']);
             Route::post('roles', [AccessController::class, 'createRole']);
@@ -142,39 +223,36 @@ Route::prefix('v1')->group(function (): void {
         Route::get('users/{user}/member-profile', [UserController::class, 'memberProfile'])
             ->middleware('permission:members.view');
 
-        Route::middleware('permission:attendance.manage')
-            ->prefix('attendance/sessions')
-            ->group(function (): void {
+        Route::get('attendance/my-id', [AttendanceIdentityController::class, 'own']);
+        Route::middleware('permission:attendance.credentials.issue')->group(function (): void {
+            Route::get('attendance/identities/{identity}/credential', [AttendanceIdentityController::class, 'retrieve'])->whereNumber('identity');
+            Route::post('attendance/identities/{identity}/credential', [AttendanceIdentityController::class, 'issue'])->whereNumber('identity');
+            Route::post('attendance/identities/{identity}/credential/replace', [AttendanceIdentityController::class, 'replace'])->whereNumber('identity');
+        });
+        Route::middleware('permission:attendance.credentials.revoke')->post(
+            'attendance/credentials/{credential}/revoke',
+            [AttendanceIdentityController::class, 'revoke']
+        )->whereNumber('credential');
 
-                Route::get(
-                    '/',
-                    [AttendanceSessionController::class, 'index']
-                );
-
-                Route::post(
-                    '/',
-                    [AttendanceSessionController::class, 'store']
-                );
-
-                Route::get(
-                    '{attendanceSession}',
-                    [AttendanceSessionController::class, 'show']
-                );
-
-                Route::get(
-                    '{attendanceSession}/records',
-                    [AttendanceSessionController::class, 'records']
-                );
-
-                Route::post(
-                    '{attendanceSession}/check-ins',
-                    [AttendanceSessionController::class, 'checkIn']
-                );
-
-                Route::patch(
-                    '{attendanceSession}/close',
-                    [AttendanceSessionController::class, 'close']
-                );
-            });
+        Route::prefix('attendance/sessions')->group(function (): void {
+            Route::get('/', [AttendanceSessionController::class, 'index'])
+                ->middleware('permission:attendance.sessions.view');
+            Route::post('/', [AttendanceSessionController::class, 'store'])
+                ->middleware('permission:attendance.sessions.manage');
+            Route::get('{attendanceSession}', [AttendanceSessionController::class, 'show'])
+                ->middleware('permission:attendance.sessions.view');
+            Route::get('{attendanceSession}/records', [AttendanceSessionController::class, 'records'])
+                ->middleware('permission:attendance.reports.view');
+            Route::post('{attendanceSession}/check-ins', [AttendanceSessionController::class, 'checkIn'])
+                ->middleware('permission:attendance.check-in.record');
+            Route::get('{attendanceSession}/eligible-members', [AttendanceSessionController::class, 'eligibleMembers'])
+                ->middleware(['permission:attendance.sessions.view', 'permission:attendance.check-in.record']);
+            Route::patch('{attendanceSession}/close', [AttendanceSessionController::class, 'close'])
+                ->middleware('permission:attendance.sessions.manage');
+            Route::post('{attendanceSession}/qr/resolve', [AttendanceQrController::class, 'resolve'])
+                ->middleware('permission:attendance.check-in.record');
+            Route::post('{attendanceSession}/qr/confirm', [AttendanceQrController::class, 'confirm'])
+                ->middleware('permission:attendance.check-in.record');
+        });
     });
 });

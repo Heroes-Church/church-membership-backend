@@ -12,7 +12,10 @@ final class RouteAccess
     private const FUNCTIONS = [
         'members.view', 'members.update', 'members.create', 'members.archive',
         'members.restore', 'family-groups.view',
-        'family-groups.manage', 'attendance.manage', 'settings.manage',
+        'family-groups.manage', 'attendance.manage', 'attendance.sessions.view',
+        'attendance.sessions.manage', 'attendance.check-in.record', 'attendance.visitors.register',
+        'attendance.records.correct', 'attendance.credentials.issue', 'attendance.credentials.revoke',
+        'attendance.reports.view', 'settings.manage',
     ];
 
     public static function prefix(User $user): string

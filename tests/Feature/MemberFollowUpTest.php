@@ -12,7 +12,7 @@ use App\Support\CurrentChurch;
 use App\Support\FollowUpAccess as Access;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\RefreshDatabase;
 use Tests\TestCase;
 
 class MemberFollowUpTest extends TestCase

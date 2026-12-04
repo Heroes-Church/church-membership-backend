@@ -7,7 +7,7 @@ use App\Models\AttendanceSession;
 use App\Models\Church;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\RefreshDatabase;
 use Tests\TestCase;
 
 class AttendanceApiTest extends TestCase

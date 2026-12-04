@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
+use Tests\Support\TestDatabaseSafety;
 
 class CoreUpgradeTest extends TestCase
 {
@@ -14,12 +15,17 @@ class CoreUpgradeTest extends TestCase
             'driver' => 'sqlite', 'database' => ':memory:', 'foreign_key_constraints' => true,
         ]]);
         $original = DB::getDefaultConnection();
+        TestDatabaseSafety::verifyConnection(app(), 'upgrade');
         DB::setDefaultConnection('upgrade');
 
         try {
             $migrations = glob(database_path('migrations/*.php'));
             $core = [];
             foreach ($migrations as $path) {
+                // This fixture exercises the November core upgrade, starting from its legacy schema.
+                if (basename($path) > '2026_11_26_235959') {
+                    continue;
+                }
                 if (str_starts_with(basename($path), '2026_11_26_')) {
                     $core[] = $path;
                 } else {

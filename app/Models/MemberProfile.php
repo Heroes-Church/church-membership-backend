@@ -2,14 +2,16 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Models\Concerns\BelongsToChurch;
 
 class MemberProfile extends Model
 {
 
-    use BelongsToChurch;
+    use BelongsToChurch, HasFactory;
     
     protected $table = 'members';
 
@@ -82,5 +84,25 @@ class MemberProfile extends Model
     public function membershipStatus(): BelongsTo
     {
         return $this->belongsTo(MemberStatus::class, 'member_status_id');
+    }
+
+    public function attendanceIdentity(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(AttendanceIdentity::class, 'member_id');
+    }
+
+    public function attendanceRecords(): HasMany
+    {
+        return $this->hasMany(AttendanceRecord::class, 'member_id');
+    }
+
+    public function ministryParticipations(): HasMany
+    {
+        return $this->hasMany(MinistryMember::class, 'member_id');
+    }
+
+    public function ministryInterests(): HasMany
+    {
+        return $this->hasMany(MinistryInterest::class, 'member_id');
     }
 }

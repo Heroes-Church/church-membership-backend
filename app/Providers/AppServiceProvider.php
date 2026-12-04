@@ -23,6 +23,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         \Illuminate\Support\Facades\Gate::before([\App\Support\RouteAccess::class, 'allows']);
+        \Illuminate\Support\Facades\Gate::define('manage-church-roles', [\App\Support\RoleAdministration::class, 'allowed']);
 
         RateLimiter::for('auth-register', function (Request $request) {
             return [

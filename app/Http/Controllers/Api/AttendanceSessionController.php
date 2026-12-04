@@ -20,14 +20,32 @@ class AttendanceSessionController extends Controller
      *
      * List attendance sessions.
      */
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
+        $filters = $request->validate(['status' => ['sometimes', Rule::in(['open', 'closed'])]]);
         $sessions = AttendanceSession::query()
+            ->when(isset($filters['status']), fn ($query) => $query->where('status', $filters['status']))
             ->withCount('records')
             ->latest('id')
             ->paginate(15);
 
         return response()->json($sessions);
+    }
+
+    public function eligibleMembers(Request $request, AttendanceSession $attendanceSession): JsonResponse
+    {
+        abort_unless((int) $request->user()->church_id === (int) $attendanceSession->church_id
+            && $request->user()->can('members.view'), 403);
+        abort_if($attendanceSession->status !== 'open', 409, 'This attendance session is closed.');
+        $search = $request->validate(['q' => ['required', 'string', 'min:2', 'max:80']])['q'];
+        $pattern = '%'.strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+
+        $members = User::query()->role('Member')->whereNotNull('email_verified_at')
+            ->whereHas('memberProfile', fn ($profile) => $profile->whereNull('archived_at'))
+            ->whereRaw("LOWER(name) LIKE LOWER(?) ESCAPE '!'", [$pattern])
+            ->orderBy('name')->orderBy('id')->limit(10)->get(['id', 'name']);
+
+        return response()->json(['data' => $members])->header('Cache-Control', 'no-store');
     }
 
     /**
@@ -171,16 +189,13 @@ class AttendanceSessionController extends Controller
                     'Member has already checked in.'
                 );
 
-                $record = $session->records()->create([
-                    'member_id' => $profile->id,
-                    'checked_in_by' => $request->user()->id,
-                    'check_in_method' => 'manual',
-                    'checked_in_at' => now(),
-                ]);
-                AuditTrail::record('attendance.checked_in', $record, [], [
-                    'attendance_session_id' => $session->id,
-                    'member_id' => $profile->id,
-                ]);
+                $identity = app(\App\Services\AttendanceIdentityService::class)->forMember($profile);
+                $record = app(\App\Services\AttendanceRecordingService::class)->record(
+                    $session,
+                    $identity,
+                    $request->user(),
+                    'manual'
+                );
 
                 return $record;
             }

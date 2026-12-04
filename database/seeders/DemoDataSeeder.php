@@ -8,6 +8,7 @@ use App\Models\FamilyGroup;
 use App\Models\MemberProfile;
 use App\Models\Service;
 use App\Models\User;
+use App\Services\AttendanceIdentityService;
 use App\Support\AuditTrail;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -152,8 +153,17 @@ class DemoDataSeeder extends Seeder
                 AuditTrail::record('attendance.opened', $openSession, [], ['status' => 'open'], 'demo_seeder');
             }
 
-            // Four sample attendance check-ins.
+            // Serialize demo writes with ordinary attendance recording.
+            $openSession = AttendanceSession::query()->lockForUpdate()->findOrFail($openSession->id);
             foreach (array_slice($profiles, 0, 4) as $profile) {
+                $existing = AttendanceRecord::query()->where('attendance_session_id', $openSession->id);
+                if ((clone $existing)->where('member_id', $profile->id)->exists() || $openSession->status !== 'open') {
+                    continue;
+                }
+                $identity = app(AttendanceIdentityService::class)->forMember($profile, 'demo_seeder');
+                if ((clone $existing)->where('attendance_identity_id', $identity->id)->exists()) {
+                    continue;
+                }
                 $record = AttendanceRecord::query()->firstOrCreate(
                     [
                         'attendance_session_id' => $openSession->id,
@@ -161,6 +171,7 @@ class DemoDataSeeder extends Seeder
                     ],
                     [
                         'checked_in_by' => $admin->id,
+                        'attendance_identity_id' => $identity->id,
                         'check_in_method' => 'manual',
                         'checked_in_at' => now(),
                     ]
@@ -169,6 +180,7 @@ class DemoDataSeeder extends Seeder
                     AuditTrail::record('attendance.checked_in', $record, [], [
                         'attendance_session_id' => $openSession->id,
                         'member_id' => $profile->id,
+                        'attendance_identity_id' => $identity->id,
                     ], 'demo_seeder');
                 }
             }

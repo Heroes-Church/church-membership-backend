@@ -82,6 +82,8 @@ class UserService
                 $data,
                 $passwordUpdated
             ): User {
+                $user = User::query()->lockForUpdate()->findOrFail($user->id);
+                abort_if($user->activation_pending_at, 409, 'This visitor must set up their own credentials through account activation.');
                 $user->update($data);
 
                 if ($passwordUpdated) {
