@@ -41,13 +41,20 @@ class MemberFollowUpController extends Controller
         $query = Access::cases(MemberFollowUp::query(), $request->user());
         $filters = $request->validate([
             'member_id' => ['sometimes', 'integer', 'min:1'],
+            'queue' => ['sometimes', Rule::in(['open', 'first_contact'])],
             'assigned_to' => ['sometimes', 'integer', 'min:1'],
             'status' => ['sometimes', Rule::in([...MemberFollowUp::OPEN_STATUSES, 'resolved'])],
             'outcome' => ['sometimes', Rule::in(self::OUTCOMES)],
             'page' => ['sometimes', 'integer', 'min:1'],
         ]);
 
-        foreach (Arr::except($filters, ['page']) as $column => $value) {
+        if (isset($filters['queue'])) {
+            $query->whereNull('resolved_at')->with('member:id,first_name,last_name');
+            if ($filters['queue'] === 'first_contact') {
+                $query->doesntHave('attempts');
+            }
+        }
+        foreach (Arr::except($filters, ['page', 'queue']) as $column => $value) {
             $query->where($column, $value);
         }
 

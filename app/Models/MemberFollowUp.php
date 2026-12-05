@@ -32,4 +32,9 @@ class MemberFollowUp extends Model
     {
         return $this->hasMany(MemberFollowUpAttempt::class);
     }
+
+    public function member(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(MemberProfile::class, 'member_id');
+    }
 }

@@ -43,9 +43,14 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('throttle:auth-resend-otp');
         Route::post('visitor-activation/complete', [VisitorIdentityController::class, 'activate'])
             ->middleware('throttle:auth-verify-otp');
+        Route::post('visitor-activation/status', [VisitorIdentityController::class, 'activationStatus'])
+            ->middleware('throttle:auth-verify-otp');
     });
 
     Route::middleware(['auth:sanctum', RequireActivatedAccount::class])->group(function (): void {
+        Route::get('dashboard', [\App\Http\Controllers\Api\DashboardController::class, 'show']);
+        Route::get('dashboard/attendance-history', [\App\Http\Controllers\Api\DashboardController::class, 'history']);
+
         Route::prefix('ministries')
             ->controller(MinistryController::class)->group(function (): void {
                 Route::get('/', 'index')->middleware(AuthorizeMinistry::class.':ministries.view');

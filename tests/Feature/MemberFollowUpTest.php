@@ -180,6 +180,8 @@ class MemberFollowUpTest extends TestCase
             ->assertJsonPath('data.due_at', '2027-05-02T02:00:00.000000Z');
 
         $this->actingAs($worker, 'sanctum');
+        $this->getJson('/api/v1/member-follow-ups?queue=first_contact')->assertOk()
+            ->assertJsonPath('data.0.member.id', $this->member->id);
         $this->patchJson($url.'/assignment', ['assigned_to' => null])->assertForbidden();
         $this->patchJson($url.'/status', ['status' => 'contacted'])->assertConflict();
         $this->postJson($url.'/attempts', [
@@ -187,6 +189,8 @@ class MemberFollowUpTest extends TestCase
             'outcome' => 'contacted', 'notes' => 'Private test note.',
         ])->assertCreated();
         $this->patchJson($url.'/status', ['status' => 'contacted'])->assertOk();
+        $this->getJson('/api/v1/member-follow-ups?queue=first_contact')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/v1/member-follow-ups?queue=open')->assertOk()->assertJsonPath('data.0.id', $id);
         $this->postJson($url.'/refer', ['reason' => 'Authorized review requested.'])->assertOk();
         $this->postJson($url.'/resolve', ['outcome' => 'referred_for_membership_review'])->assertOk()
             ->assertJsonPath('data.status', 'resolved');

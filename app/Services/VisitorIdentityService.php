@@ -115,6 +115,16 @@ class VisitorIdentityService
 
     public function activate(string $email, string $code, string $password): void
     {
+        $this->verifyActivationChallenge($email, $code, $password);
+    }
+
+    public function confirmPendingActivation(string $email, string $code): void
+    {
+        $this->verifyActivationChallenge($email, $code, null);
+    }
+
+    private function verifyActivationChallenge(string $email, string $code, ?string $password): void
+    {
         $success = DB::transaction(function () use ($email, $code, $password) {
             $id = User::query()->where('email', Str::lower($email))->whereNotNull('activation_pending_at')->value('id');
             if (! $id) {
@@ -136,6 +146,9 @@ class VisitorIdentityService
                 }
                 $operation->save();
                 return false;
+            }
+            if ($password === null) {
+                return true;
             }
             $account->forceFill([
                 'password' => $password, 'activation_pending_at' => null,

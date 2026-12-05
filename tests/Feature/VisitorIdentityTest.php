@@ -96,6 +96,9 @@ class VisitorIdentityTest extends TestCase
 
         $this->app['auth']->forgetGuards();
         $incorrect = $code === '000000' ? '111111' : '000000';
+        $this->postJson(self::API.'/auth/visitor-activation/status', ['email' => $email, 'otp' => $code])
+            ->assertOk()->assertExactJson(['status' => 'pending_activation']);
+        $this->assertNotNull($account->fresh()->activation_pending_at);
         $url = self::API.'/auth/visitor-activation/complete';
         $this->postJson($url, $this->activation($email, $incorrect))->assertUnprocessable()->assertJsonValidationErrors('otp');
         $this->postJson($url, $this->activation($email, $code))->assertOk()->assertJsonMissingPath('token');

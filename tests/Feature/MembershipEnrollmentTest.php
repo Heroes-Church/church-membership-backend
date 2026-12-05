@@ -82,6 +82,22 @@ class MembershipEnrollmentTest extends TestCase
         $this->patchJson($this->url.'/classification', ['classification' => 'undetermined'])->assertForbidden();
     }
 
+    public function test_member_dashboard_shows_only_currently_verified_milestones(): void
+    {
+        [, , $requirement] = $this->workflow();
+        $id = $this->postJson($this->url.'/enrollments', ['willingness_event_id' => $this->willingness()])
+            ->assertCreated()->json('data.id');
+        $this->account->syncRoles(['Member']);
+        foreach (['verified', 'not_met'] as $result) {
+            $this->actingAs($this->staff, 'sanctum')
+                ->postJson("/api/v1/membership-enrollments/$id/verifications", ['requirement_id' => $requirement, 'result' => $result])
+                ->assertCreated();
+            $this->actingAs($this->account, 'sanctum')->getJson('/api/v1/dashboard')->assertOk()
+                ->assertJsonPath('name', $this->account->name)
+                ->assertJsonPath('milestones', $result === 'verified' ? ['Fictional requirement'] : []);
+        }
+    }
+
     public function test_enrollment_requires_approved_workflow_and_current_willingness(): void
     {
         $first = $this->willingness();
@@ -128,7 +144,9 @@ class MembershipEnrollmentTest extends TestCase
         $this->postJson($path.'/transitions', $advance)->assertConflict();
         $this->postJson($path.'/referral', ['expected_stage_id' => $last, 'reason' => 'Fictional referral'])->assertOk()
             ->assertJsonPath('data.status', 'referred_for_review');
-        $this->getJson('/api/v1/membership-enrollments/review-queue')->assertOk()->assertJsonPath('data.0.id', $id);
+        $this->getJson('/api/v1/membership-enrollments/review-queue')->assertOk()
+            ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.applicant_name', $this->account->name)
+            ->assertJsonPath('data.0.referred_at', fn ($value) => is_string($value));
         $this->postJson($this->url.'/enrollments', ['willingness_event_id' => $consent])->assertConflict();
         $this->postJson($path.'/transitions', ['action' => 'withdraw', 'expected_stage_id' => $last, 'reason' => 'Fictional withdrawal'])
             ->assertOk()->assertJsonPath('data.status', 'withdrawn');

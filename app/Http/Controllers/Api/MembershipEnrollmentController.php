@@ -345,7 +345,13 @@ class MembershipEnrollmentController extends Controller
     public function reviewQueue(Request $request): JsonResponse
     {
         Access::authorize($request->user(), Access::REVIEW);
-        return $this->page(Enrollment::query()->where('status', 'referred_for_review')->latest('id')->paginate(15));
+        $page = Enrollment::query()->with(['visitor:id,name,user_id', 'visitor.user:id,name'])
+            ->where('status', 'referred_for_review')->whereNull('closed_at')->latest('id')->paginate(15);
+        $page->through(function (Enrollment $enrollment) {
+            $enrollment->setAttribute('applicant_name', $enrollment->visitor?->displayName());
+            return $enrollment->unsetRelation('visitor');
+        });
+        return $this->page($page);
     }
 
     private function visitorResponse(Request $request, int $id, int $status = 200): JsonResponse

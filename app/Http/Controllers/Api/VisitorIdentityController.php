@@ -109,6 +109,16 @@ class VisitorIdentityController extends Controller
         return response()->json(['message' => 'If an account is awaiting activation, a new code may be sent.']);
     }
 
+    public function activationStatus(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'otp' => ['required', 'string', 'regex:/^[0-9]{6}$/'],
+        ]);
+        $this->identity->confirmPendingActivation($data['email'], $data['otp']);
+        return response()->json(['status' => 'pending_activation'])->header('Cache-Control', 'private, no-store');
+    }
+
     public function activate(Request $request): JsonResponse
     {
         $data = $request->validate([
