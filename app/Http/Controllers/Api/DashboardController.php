@@ -80,6 +80,8 @@ class DashboardController extends Controller
             ->where('m.member_id',$p?->id ?? 0)->whereNull('m.left_at')->where('g.is_active',true)
             ->orderBy('g.name')->get(['g.id','g.name','g.description']);
         $ministries = $p?->ministryParticipations()->whereNull('left_at')->pluck('ministry_id') ?? collect();
+        $memberMinistries = \App\Models\Ministry::whereIn('id', $ministries)->where('is_active', true)
+            ->orderBy('name')->get(['id', 'name']);
         $target = fn ($table, $column, $ids) => DB::table($table)->select('announcement_id')->whereIn($column,$ids);
         $ownGroups = $target('announcement_community_groups','community_group_id',$groups->pluck('id'));
         $ownMinistries = $target('announcement_ministries','ministry_id',$ministries);
@@ -106,7 +108,7 @@ class DashboardController extends Controller
         return ['name'=>$user->name,'membership'=>$p?->membershipStatus?->name,'stage'=>$enrollment?->status === 'referred_for_review' ? 'Awaiting final confirmation' : $stage,
             'groups'=>$groups,'announcements'=>$notices,'gathering'=>$gathering,'latest'=>$last ? $this->entry($last) : null,
             'digital_id'=> AttendanceIdentityService::eligibleForOwnId($user) && (bool)$p,'profile'=>$profile,
-            'milestones'=>$milestones, 'enrolled'=>(bool) $enrollment,
+            'ministries'=>$memberMinistries, 'milestones'=>$milestones, 'enrolled'=>(bool) $enrollment,
             'missing'=>$profile->filter(fn ($v) => blank($v))->keys(),'links'=>$this->links($user)];
     }
 

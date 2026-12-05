@@ -82,6 +82,10 @@ class AuthSecurityTest extends TestCase
             ->assertJsonPath('data.2.action', 'auth.login_failed')
             ->assertJsonPath('data.2.account_name', $user->name)
             ->assertJsonPath('data.2.actor_name', null);
+        $this->withToken($token)->getJson('/api/v1/audit-logs?category=accounts')->assertOk()
+            ->assertJsonPath('data.0.action', 'auth.login');
+        $this->withToken($token)->getJson('/api/v1/audit-logs?category=attendance')->assertOk()
+            ->assertJsonCount(0, 'data');
         $this->withToken($token)->postJson('/api/v1/auth/logout')->assertOk();
         $this->assertDatabaseHas('audit_logs', ['action' => 'auth.logout', 'actor_user_id' => $user->id]);
     }
