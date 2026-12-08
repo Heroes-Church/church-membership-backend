@@ -10,6 +10,8 @@ class AttendanceRecord extends Model
 {
     use BelongsToChurch;
 
+    protected $hidden = ['member', 'public_submission_key'];
+
     protected $fillable = [
         'attendance_session_id',
         'attendance_identity_id',
@@ -17,6 +19,10 @@ class AttendanceRecord extends Model
         'checked_in_by',
         'check_in_method',
         'checked_in_at',
+        'guest_first_name',
+        'guest_last_name',
+        'attendance_mode',
+        'public_submission_key',
     ];
 
     protected function casts(): array
@@ -32,8 +38,6 @@ class AttendanceRecord extends Model
     }
 
     protected $appends = ['user_id', 'user'];
-
-    protected $hidden = ['member'];
 
     public function getUserIdAttribute(): ?int
     {

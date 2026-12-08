@@ -18,7 +18,8 @@ class AttendanceRecordingService
         AttendanceIdentity $identity,
         User $actor,
         string $method,
-        ?string $confirmationReference = null
+        ?string $confirmationReference = null,
+        string $attendanceMode = 'in_person'
     ): AttendanceRecord {
         $churchId = app(CurrentChurch::class)->id();
 
@@ -27,7 +28,7 @@ class AttendanceRecordingService
         abort_unless((int) $actor->church_id === $churchId, 403, 'Recording personnel belong to another church.');
 
         try {
-            return DB::transaction(function () use ($session, $identity, $actor, $method, $confirmationReference, $churchId): AttendanceRecord {
+            return DB::transaction(function () use ($session, $identity, $actor, $method, $confirmationReference, $attendanceMode, $churchId): AttendanceRecord {
                 $lockedSession = AttendanceSession::query()->lockForUpdate()->findOrFail($session->id);
                 abort_unless((int) $lockedSession->church_id === $churchId, 404, 'Attendance session not found.');
                 abort_if($lockedSession->status !== 'open', 409, 'This attendance session is closed.');
@@ -52,6 +53,7 @@ class AttendanceRecordingService
                     'member_id' => $lockedIdentity->member_id,
                     'checked_in_by' => $actor->id,
                     'check_in_method' => $method,
+                    'attendance_mode' => $attendanceMode,
                     'checked_in_at' => now(),
                 ]);
                 $record->save();

@@ -27,9 +27,33 @@ class ProtectedRoleRbacTest extends TestCase
         $me = $this->getJson('/api/v1/auth/me')->assertOk();
         $this->assertTrue($me->json('modules.ministries'));
         $this->assertTrue($me->json('modules.members'));
+        $this->assertContains(\App\Support\MembershipEnrollmentAccess::VISITORS, $me->json('effective_permissions'));
+        $this->assertContains(\App\Support\MembershipEnrollmentAccess::VIEW, $me->json('effective_permissions'));
+        $this->assertContains(\App\Support\MembershipEnrollmentAccess::REVIEW, $me->json('effective_permissions'));
         $this->assertTrue($admin->can('ministries.church-wide'));
         $this->assertTrue($admin->can('ministries.view'));
         $this->getJson('/api/v1/ministries')->assertOk();
+    }
+
+    public function test_reseeding_grants_core_membership_permissions_to_existing_admin_role(): void
+    {
+        $adminRole = Role::findByName('Admin', 'web');
+        $permissions = [
+            \App\Support\MembershipEnrollmentAccess::VISITORS,
+            \App\Support\MembershipEnrollmentAccess::VIEW,
+            \App\Support\MembershipEnrollmentAccess::REVIEW,
+        ];
+
+        $adminRole->revokePermissionTo($permissions);
+        $this->seed(RolePermissionSeeder::class);
+
+        $adminRole->refresh();
+        foreach ($permissions as $permission) {
+            $this->assertTrue($adminRole->hasPermissionTo($permission));
+        }
+        $this->assertFalse($adminRole->hasPermissionTo(
+            \App\Support\MembershipEnrollmentAccess::LINK_ACCOUNT,
+        ));
     }
 
     public function test_developer_role_exists_only_in_approved_environment_and_has_route_permissions(): void

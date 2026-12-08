@@ -104,7 +104,9 @@ class VisitorIdentityService
             if (! in_array(config("mail.mailers.$mailer.transport"), ['smtp', 'ses', 'ses-v2', 'postmark', 'mailgun', 'resend', 'array'], true)) {
                 throw new \Symfony\Component\Mailer\Exception\TransportException('Verification mail transport unavailable.');
             }
-            Mail::to($email)->send(new VerificationCodeMail($code, true));
+            $activationUrl = rtrim((string) config('services.frontend.url'), '/')
+                .'/activate-visitor?'.http_build_query(['email' => $email]);
+            Mail::to($email)->send(new VerificationCodeMail($code, true, $activationUrl));
             return 'sent';
         } catch (TransportExceptionInterface) {
             Operation::query()->whereKey($operationId)->where('challenge_digest', $digest)

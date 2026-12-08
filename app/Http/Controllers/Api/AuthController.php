@@ -12,6 +12,7 @@ use App\Http\Resources\UserResource;
 use App\Services\AuthService;
 use App\Support\CurrentChurch;
 use App\Support\FollowUpAccess;
+use App\Support\LighthouseAccess;
 use App\Support\MembershipEnrollmentAccess;
 use App\Support\MinistryAccess;
 use Illuminate\Http\JsonResponse;
@@ -116,7 +117,7 @@ class AuthController extends Controller
                 'attendance.visitors.register', 'attendance.records.correct', 'attendance.credentials.issue',
                 'attendance.credentials.revoke', 'attendance.reports.view', 'settings.manage', 'roles.manage',
             ];
-            foreach ([...$centralPermissions, ...FollowUpAccess::PERMISSIONS, ...array_keys(MembershipEnrollmentAccess::LABELS + MembershipEnrollmentAccess::MANAGEMENT_LABELS + MembershipEnrollmentAccess::IDENTITY_LABELS)] as $permission) {
+            foreach ([...$centralPermissions, ...FollowUpAccess::PERMISSIONS, ...array_keys(LighthouseAccess::LABELS), ...array_keys(MembershipEnrollmentAccess::LABELS + MembershipEnrollmentAccess::MANAGEMENT_LABELS + MembershipEnrollmentAccess::IDENTITY_LABELS)] as $permission) {
                 if ($user->can($permission)) {
                     $effectivePermissions[] = $permission;
                 }
@@ -153,6 +154,7 @@ class AuthController extends Controller
             'modules' => [
                 'members' => $canViewMembers,
                 'ministries' => $canAccessMinistries,
+                'lighthouses' => $user->can(LighthouseAccess::VIEW) || $user->can(LighthouseAccess::CREATE),
                 'ministry_detail' => $canViewMinistries,
                 'ministry_create' => $canCreateMinistries,
                 'ministry_operations' => in_array(true, $ministryEntryActions, true),
@@ -168,6 +170,12 @@ class AuthController extends Controller
                 'visitors' => $user->can('attendance.visitors.register')
                     || $user->can(\App\Support\MembershipEnrollmentAccess::VIEW),
                 'audit' => $user->hasRole('Admin', 'web'),
+                'reports' => $user->can('attendance.reports.view')
+                    || $user->can('members.view')
+                    || $user->can(\App\Support\MembershipEnrollmentAccess::VIEW)
+                    || $user->can(FollowUpAccess::VIEW_STATUS)
+                    || $user->can(FollowUpAccess::VIEW_DETAILS)
+                    || $user->can('ministries.view'),
                 'access_management' => $user->can('manage-church-roles'),
                 'settings' => $user->can('settings.manage'),
             ],

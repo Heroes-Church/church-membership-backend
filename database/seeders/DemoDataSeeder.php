@@ -6,10 +6,14 @@ use App\Models\AttendanceRecord;
 use App\Models\AttendanceSession;
 use App\Models\FamilyGroup;
 use App\Models\MemberProfile;
+use App\Models\MemberStatus;
+use App\Models\Ministry;
+use App\Models\MinistryMember;
 use App\Models\Service;
 use App\Models\User;
 use App\Services\AttendanceIdentityService;
 use App\Support\AuditTrail;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -47,46 +51,76 @@ class DemoDataSeeder extends Seeder
                 ]);
 
             // Fictional member accounts.
+            $activeStatus = MemberStatus::query()->firstOrCreate(
+                ['church_id' => $admin->church_id, 'code' => 'active'],
+                ['name' => 'Active']
+            );
+
             $members = [
                 [
                     'first' => 'Juan',
                     'last' => 'Santos',
                     'email' => 'demo.juan@heroescims.test',
                     'family_id' => $santosFamily->id,
+                    'phone' => '09171000001',
+                    'city' => 'Quezon City',
+                    'ministries' => ['Engage', 'Serves'],
+                    'lighthouse' => 'Lighthouse North — Hope Group',
                 ],
                 [
                     'first' => 'Maria',
                     'last' => 'Santos',
                     'email' => 'demo.maria@heroescims.test',
                     'family_id' => $santosFamily->id,
+                    'phone' => '09171000002',
+                    'city' => 'Quezon City',
+                    'ministries' => ['Little Heroes'],
+                    'lighthouse' => 'Lighthouse North — Hope Group',
                 ],
                 [
                     'first' => 'Pedro',
                     'last' => 'Santos',
                     'email' => 'demo.pedro@heroescims.test',
                     'family_id' => $santosFamily->id,
+                    'phone' => '09171000003',
+                    'city' => 'Quezon City',
+                    'ministries' => ['Tech', 'Youth Ministry'],
+                    'lighthouse' => 'Lighthouse North — Hope Group',
                 ],
                 [
                     'first' => 'Ana',
                     'last' => 'Reyes',
                     'email' => 'demo.ana@heroescims.test',
                     'family_id' => $reyesFamily->id,
+                    'phone' => '09171000004',
+                    'city' => 'Makati City',
+                    'ministries' => ['Gathers'],
+                    'lighthouse' => 'Lighthouse South — Grace Group',
                 ],
                 [
                     'first' => 'Jose',
                     'last' => 'Reyes',
                     'email' => 'demo.jose@heroescims.test',
                     'family_id' => $reyesFamily->id,
+                    'phone' => '09171000005',
+                    'city' => 'Makati City',
+                    'ministries' => ['HOST'],
+                    'lighthouse' => 'Lighthouse South — Grace Group',
                 ],
                 [
                     'first' => 'Elena',
                     'last' => 'Reyes',
                     'email' => 'demo.elena@heroescims.test',
                     'family_id' => $reyesFamily->id,
+                    'phone' => '09171000006',
+                    'city' => 'Makati City',
+                    'ministries' => ['Create', 'Heroes Social'],
+                    'lighthouse' => 'Lighthouse South — Grace Group',
                 ],
             ];
 
             $profiles = [];
+            $profilesByEmail = [];
 
             foreach ($members as $data) {
                 // Never take over an existing non-demo account.
@@ -119,32 +153,171 @@ class DemoDataSeeder extends Seeder
                             'last_name' => $data['last'],
                             'date_of_birth' => '2000-01-01',
                             'gender' => 'Prefer not to say',
+                            'phone_number' => $data['phone'],
+                            'city_municipality' => $data['city'],
+                            'email' => $data['email'],
                         ]
                     );
 
                 if ($profile->wasRecentlyCreated) {
                     $profile->family_group_id = $data['family_id'];
+                    $profile->member_status_id = $activeStatus->id;
+                    $profile->date_joined = now()->subMonths(6);
                     $profile->save();
                     AuditTrail::record('family.attached', $profile, ['family_group_id' => null], [
                         'family_group_id' => $data['family_id'],
                     ], 'demo_seeder');
+                } else {
+                    $dirty = false;
+                    if (! $profile->phone_number) {
+                        $profile->phone_number = $data['phone'];
+                        $dirty = true;
+                    }
+                    if (! $profile->city_municipality) {
+                        $profile->city_municipality = $data['city'];
+                        $dirty = true;
+                    }
+                    if ($profile->membershipStatus?->code === 'unclassified') {
+                        $profile->member_status_id = $activeStatus->id;
+                        $profile->date_joined ??= now()->subMonths(6);
+                        $dirty = true;
+                    }
+                    if ($dirty) {
+                        $profile->save();
+                    }
                 }
 
                 $profiles[] = $profile;
+                $profilesByEmail[$data['email']] = $profile;
+            }
+
+            // Seed ministries participation for demo members.
+            foreach ($members as $data) {
+                $profile = $profilesByEmail[$data['email']];
+                foreach ($data['ministries'] as $ministryName) {
+                    $ministry = Ministry::query()->firstOrCreate(
+                        ['church_id' => $admin->church_id, 'name' => $ministryName],
+                        ['description' => $ministryName . ' ministry team.', 'is_active' => true]
+                    );
+                    $hasActive = MinistryMember::query()
+                        ->where('ministry_id', $ministry->id)
+                        ->where('member_id', $profile->id)
+                        ->whereNull('left_at')
+                        ->exists();
+                    if (! $hasActive) {
+                        MinistryMember::query()->create([
+                            'ministry_id' => $ministry->id,
+                            'member_id' => $profile->id,
+                            'role' => 'Member',
+                            'joined_at' => now()->subMonths(3)->toDateString(),
+                        ]);
+                    }
+                }
+            }
+
+            // Seed Lighthouses (community groups) and assign demo members.
+            $lighthouseDefs = [
+                'Lighthouse North — Hope Group' => [
+                    'description' => 'Weekly fellowship and Bible study for Quezon City households.',
+                    'leader_email' => 'demo.juan@heroescims.test',
+                ],
+                'Lighthouse South — Grace Group' => [
+                    'description' => 'Weekly fellowship and prayer gathering for Makati households.',
+                    'leader_email' => 'demo.ana@heroescims.test',
+                ],
+            ];
+            $lighthouseIds = [];
+            foreach ($lighthouseDefs as $lhName => $meta) {
+                $existingGroup = DB::table('community_groups')
+                    ->where('church_id', $admin->church_id)
+                    ->where('name', $lhName)
+                    ->first();
+                if ($existingGroup) {
+                    $lighthouseIds[$lhName] = $existingGroup->id;
+                } else {
+                    $lighthouseIds[$lhName] = DB::table('community_groups')->insertGetId([
+                        'church_id' => $admin->church_id,
+                        'name' => $lhName,
+                        'description' => $meta['description'],
+                        'leader_member_id' => $profilesByEmail[$meta['leader_email']]->id ?? null,
+                        'is_active' => true,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
+
+            foreach ($members as $data) {
+                $profile = $profilesByEmail[$data['email']];
+                $groupId = $lighthouseIds[$data['lighthouse']];
+                $inGroup = DB::table('community_group_members')
+                    ->where('church_id', $admin->church_id)
+                    ->where('community_group_id', $groupId)
+                    ->where('member_id', $profile->id)
+                    ->whereNull('left_at')
+                    ->exists();
+                if (! $inGroup) {
+                    DB::table('community_group_members')->insert([
+                        'church_id' => $admin->church_id,
+                        'community_group_id' => $groupId,
+                        'member_id' => $profile->id,
+                        'role' => $data['email'] === $lighthouseDefs[$data['lighthouse']]['leader_email'] ? 'Leader' : 'Member',
+                        'joined_at' => now()->subMonths(4),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
+
+            // Seed a church-wide announcement and upcoming Lighthouse gathering notices.
+            if (! DB::table('announcements')->where('church_id', $admin->church_id)->where('title', 'Sunday Worship Celebration')->exists()) {
+                DB::table('announcements')->insert([
+                    'church_id' => $admin->church_id,
+                    'created_by' => $admin->id,
+                    'title' => 'Sunday Worship Celebration',
+                    'body' => 'Join us this Sunday at 9:00 AM for worship and fellowship. Bring your Digital Church ID for quick check-in.',
+                    'is_active' => true,
+                    'published_at' => now()->subDay(),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            foreach ($lighthouseIds as $lhName => $groupId) {
+                $title = $lhName . ' Gathering';
+                if (! DB::table('announcements')->where('church_id', $admin->church_id)->where('title', $title)->exists()) {
+                    $announcementId = DB::table('announcements')->insertGetId([
+                        'church_id' => $admin->church_id,
+                        'created_by' => $admin->id,
+                        'title' => $title,
+                        'body' => 'Midweek Lighthouse fellowship, prayer, and sharing.',
+                        'is_active' => true,
+                        'published_at' => now()->subHours(6),
+                        'confirmed_gathering_at' => now()->addDays(3)->setTime(19, 0),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                    DB::table('announcement_community_groups')->insert([
+                        'announcement_id' => $announcementId,
+                        'community_group_id' => $groupId,
+                    ]);
+                }
             }
 
             $service = Service::query()->firstOrCreate(
                 ['name' => 'General service']
             );
 
-            // Open session for the attendance demonstration.
+            $lastSunday = now('Asia/Manila')->previous(CarbonInterface::SUNDAY)->setTime(9, 0)->utc();
+
+            // Open Sunday session for the attendance demonstration.
             $openSession = AttendanceSession::query()
                 ->firstOrCreate(
                     ['title' => 'Demo Sunday Worship'],
                     [
                         'service_id' => $service->id,
                         'status' => 'open',
-                        'started_at' => now(),
+                        'started_at' => $lastSunday,
                         'started_by' => $admin->id,
                     ]
                 );
@@ -173,7 +346,7 @@ class DemoDataSeeder extends Seeder
                         'checked_in_by' => $admin->id,
                         'attendance_identity_id' => $identity->id,
                         'check_in_method' => 'manual',
-                        'checked_in_at' => now(),
+                        'checked_in_at' => $lastSunday->copy()->addMinutes(5),
                     ]
                 );
                 if ($record->wasRecentlyCreated) {

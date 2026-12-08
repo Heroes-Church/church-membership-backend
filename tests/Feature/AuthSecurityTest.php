@@ -64,6 +64,26 @@ class AuthSecurityTest extends TestCase
         $this->assertNull(Cache::get('auth_otp:'.app(CurrentChurch::class)->id().':'.$email));
     }
 
+    public function test_registration_rejects_log_mailer_instead_of_claiming_email_delivery(): void
+    {
+        config(['mail.default' => 'log']);
+
+        $this->postJson('/api/v1/auth/register', [
+            'name' => 'Guest Person',
+            'email' => 'guest@example.com',
+            'password' => 'Password123!',
+            'terms_accepted' => true,
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('email')
+            ->assertJsonPath('errors.email.0', 'Email delivery is not configured. Set MAIL_MAILER to a working SMTP or email provider before registering.');
+
+        $this->assertDatabaseMissing('users', ['email' => 'guest@example.com']);
+        $this->assertNull(Cache::get(
+            'auth_pending_registration:'.app(CurrentChurch::class)->id().':guest@example.com'
+        ));
+        Mail::assertNothingSent();
+    }
+
     public function test_admin_can_read_named_authentication_events(): void
     {
         $user = User::factory()->create(['password' => 'Password123!']);

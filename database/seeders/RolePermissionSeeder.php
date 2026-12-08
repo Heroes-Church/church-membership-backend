@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Support\FollowUpAccess;
+use App\Support\LighthouseAccess;
 use App\Support\MembershipEnrollmentAccess;
 use App\Support\MinistryAccess;
 use Illuminate\Database\Seeder;
@@ -50,9 +51,14 @@ class RolePermissionSeeder extends Seeder
 
         $developerExtraPermissions = [
             ...FollowUpAccess::PERMISSIONS,
+            ...array_keys(LighthouseAccess::LABELS),
             ...array_keys(MembershipEnrollmentAccess::LABELS),
             ...array_keys(MembershipEnrollmentAccess::MANAGEMENT_LABELS),
             ...array_keys(MembershipEnrollmentAccess::IDENTITY_LABELS),
+        ];
+        $membershipAdminPermissions = [
+            ...array_keys(MembershipEnrollmentAccess::LABELS),
+            ...array_keys(MembershipEnrollmentAccess::MANAGEMENT_LABELS),
         ];
 
         foreach ([...$permissionNames, ...$developerExtraPermissions] as $name) {
@@ -117,9 +123,11 @@ class RolePermissionSeeder extends Seeder
             'ministries.interests.view',
             'ministries.interests.create',
             'ministries.interests.update',
+            ...array_keys(LighthouseAccess::LABELS),
             'profile.view-own',
             'profile.update-own',
         ]);
+        $admin->givePermissionTo($membershipAdminPermissions);
 
         if ($developer) {
             $developer->syncPermissions(array_values(array_diff(

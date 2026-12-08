@@ -147,9 +147,19 @@ class MembershipEnrollmentTest extends TestCase
         $this->getJson('/api/v1/membership-enrollments/review-queue')->assertOk()
             ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.applicant_name', $this->account->name)
             ->assertJsonPath('data.0.referred_at', fn ($value) => is_string($value));
+        $reviewer = User::factory()->create()->assignRole('Admin');
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/v1/dashboard')->assertOk()
+            ->assertJsonPath('reviews', 1)
+            ->assertJsonPath('approved_this_month', 0)
+            ->assertJsonPath('total_members', 1)
+            ->assertJsonPath('total_guests', 2);
+        $this->actingAs($this->staff, 'sanctum');
         $this->postJson($this->url.'/enrollments', ['willingness_event_id' => $consent])->assertConflict();
         $this->postJson($path.'/transitions', ['action' => 'withdraw', 'expected_stage_id' => $last, 'reason' => 'Fictional withdrawal'])
             ->assertOk()->assertJsonPath('data.status', 'withdrawn');
+        $this->actingAs($reviewer, 'sanctum')->getJson('/api/v1/dashboard')->assertOk()
+            ->assertJsonPath('reviews', 0);
+        $this->actingAs($this->staff, 'sanctum');
         $this->getJson('/api/v1/membership-process/board')->assertOk()->assertJsonCount(0, 'data');
         $this->getJson($path.'/history')->assertOk()->assertJsonPath('meta.total', 9);
         $this->assertEquals($original, $profile->fresh()->getAttributes());
@@ -175,7 +185,7 @@ class MembershipEnrollmentTest extends TestCase
         $catalog = $this->actingAs($admin, 'sanctum')->getJson('/api/v1/admin/access')->assertOk()->json('permissions');
         foreach (array_keys(Access::LABELS) as $permission) {
             $this->assertContains($permission, array_column($catalog, 'route'));
-            $this->assertFalse($admin->can($permission));
+            $this->assertTrue($admin->can($permission));
         }
     }
 
