@@ -2,6 +2,8 @@
 
 namespace Database\Seeders;
 
+use App\Support\FollowUpAccess;
+use App\Support\MembershipEnrollmentAccess;
 use App\Support\MinistryAccess;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
@@ -46,7 +48,14 @@ class RolePermissionSeeder extends Seeder
             ...array_keys(MinistryAccess::LABELS),
         ];
 
-        foreach ($permissionNames as $name) {
+        $developerExtraPermissions = [
+            ...FollowUpAccess::PERMISSIONS,
+            ...array_keys(MembershipEnrollmentAccess::LABELS),
+            ...array_keys(MembershipEnrollmentAccess::MANAGEMENT_LABELS),
+            ...array_keys(MembershipEnrollmentAccess::IDENTITY_LABELS),
+        ];
+
+        foreach ([...$permissionNames, ...$developerExtraPermissions] as $name) {
             Permission::findOrCreate($name, 'web');
         }
 
@@ -113,8 +122,8 @@ class RolePermissionSeeder extends Seeder
         ]);
 
         if ($developer) {
-            $this->provisionNewRole($developer, array_values(array_diff(
-                $permissionNames,
+            $developer->syncPermissions(array_values(array_diff(
+                [...$permissionNames, ...$developerExtraPermissions],
                 ['users.delete', 'platform.manage']
             )));
         }

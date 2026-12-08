@@ -31,20 +31,40 @@ class DatabaseSeeder extends Seeder
         }
 
         DB::transaction(function () use ($churchId): void {
-            $admin = User::firstOrCreate([
+            $developer = User::firstOrCreate([
                 'church_id' => $churchId,
                 'email' => 'admin@heroescims.test',
             ], [
-                'name' => 'HeroesCIMS Local Admin',
+                'name' => 'HeroesCIMS Local Developer',
                 'email_verified_at' => now(),
                 'password' => 'localheroescims',
             ]);
 
-            // Only grant access to an account created by this seeder.
-            if ($admin->wasRecentlyCreated) {
-                $admin->assignRole('Admin');
-            } elseif (! $admin->hasRole('Admin')) {
-                throw new \RuntimeException('The local admin email is already used by a non-admin account.');
+            // Only grant access to an account created by this seeder or already holding Admin/Developer.
+            if ($developer->wasRecentlyCreated) {
+                $developer->syncRoles(['Developer', 'Admin']);
+            } elseif ($developer->hasAnyRole(['Admin', 'Developer'])) {
+                if ($developer->name === 'HeroesCIMS Local Admin') {
+                    $developer->forceFill(['name' => 'HeroesCIMS Local Developer'])->save();
+                }
+                $developer->syncRoles(['Developer', 'Admin']);
+            } else {
+                throw new \RuntimeException('The local developer email is already used by a non-admin account.');
+            }
+
+            $churchAdmin = User::firstOrCreate([
+                'church_id' => $churchId,
+                'email' => 'churchadmin@heroescims.test',
+            ], [
+                'name' => 'HeroesCIMS Church Admin',
+                'email_verified_at' => now(),
+                'password' => 'localheroescims',
+            ]);
+
+            if ($churchAdmin->wasRecentlyCreated) {
+                $churchAdmin->assignRole('Admin');
+            } elseif (! $churchAdmin->hasRole('Admin')) {
+                throw new \RuntimeException('The local church admin email is already used by a non-admin account.');
             }
         });
     }
