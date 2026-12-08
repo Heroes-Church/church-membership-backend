@@ -79,6 +79,7 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('auth/visitor-link-requests', [VisitorIdentityController::class, 'inbox']);
         Route::post('auth/visitor-link-requests/{operation}/respond', [VisitorIdentityController::class, 'respond'])->whereNumber('operation');
+        Route::post('my-membership/willingness', [MembershipEnrollmentController::class, 'myWillingness'])->middleware('throttle:20,1');
         Route::get('visitors', [MembershipEnrollmentController::class, 'visitors']);
         Route::post('visitors', [MembershipEnrollmentController::class, 'storeVisitor']);
         Route::get('visitors/duplicate-candidates', [MembershipEnrollmentController::class, 'duplicateCandidates']);
@@ -118,6 +119,7 @@ Route::prefix('v1')->group(function (): void {
             Route::post('verifications', [MembershipEnrollmentController::class, 'verify']);
             Route::post('transitions', [MembershipEnrollmentController::class, 'transition']);
             Route::post('referral', [MembershipEnrollmentController::class, 'refer']);
+            Route::post('decision', [MembershipEnrollmentController::class, 'decide']);
         });
         Route::prefix('admin/access')->middleware('can:manage-church-roles')->group(function (): void {
             Route::get('/', [AccessController::class, 'index']);

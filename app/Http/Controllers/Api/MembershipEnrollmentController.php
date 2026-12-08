@@ -226,6 +226,50 @@ class MembershipEnrollmentController extends Controller
         return $this->data($this->workflow->recordWillingness($visitor, $data), 201);
     }
 
+    public function myWillingness(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        Access::authorize($user);
+        $data = $request->validate([
+            'willing' => ['required', 'boolean'],
+            'note' => self::NOTE,
+        ]);
+
+        abort_unless(
+            $user->is_active && $user->email_verified_at !== null && $user->activation_pending_at === null,
+            409,
+            'Your account is not eligible for membership enrollment.'
+        );
+
+        $profile = $user->memberProfile;
+        abort_if(
+            $profile && ($profile->archived_at !== null || $profile->membershipStatus?->code !== 'unclassified'),
+            409,
+            'Your account is already a member or not eligible for enrollment.'
+        );
+
+        $visitor = VisitorProfile::query()->where('user_id', $user->id)->first();
+        if ($visitor) {
+            abort_if($visitor->archived_at !== null, 409, 'Your visitor record is currently archived.');
+        } else {
+            abort_unless($user->hasRole('Guest', 'web'), 409, 'No visitor profile is associated with this account.');
+            $visitor = VisitorProfile::recordRegistration($user, $user->email_verified_at ?? now());
+        }
+
+        abort_if($visitor->openEnrollment()->exists(), 409, 'You already have an active membership enrollment.');
+
+        $event = $this->workflow->recordWillingness($visitor->id, [
+            'willing' => $data['willing'],
+            'confirmed_at' => now()->format('Y-m-d\TH:i:sP'),
+            'reason' => $data['note'] ?? null,
+        ]);
+
+        return $this->data([
+            'willing' => (bool) $event->willing,
+            'confirmed_at' => $event->confirmed_at,
+        ], 201);
+    }
+
     public function enroll(Request $request, int $visitor): JsonResponse
     {
         Access::authorize($request->user(), Access::VISITORS, Access::CREATE);
@@ -267,20 +311,49 @@ class MembershipEnrollmentController extends Controller
         $actor = $request->user();
         Access::authorize($actor);
         abort_unless($actor->can(Access::VIEW) || $actor->can(Access::REVIEW), 403);
-        $query = Enrollment::query()->with('visitor.user:id,name,church_id');
+        $query = Enrollment::query()->with(['visitor.user:id,name,church_id', 'visitor.user.memberProfile:id,user_id,first_name,last_name']);
         if (!$actor->can(Access::VIEW)) {
             $query->where('status', 'referred_for_review');
         }
         $record = $query->findOrFail($enrollment);
         $requirements = $this->workflow->requirements($record);
+        $finalDecision = $this->workflow->records('membership_final_decisions')
+            ->where('enrollment_id', $record->id)
+            ->first(['decision', 'decided_by', 'decided_at']);
 
-        return $this->data([
+        $payload = [
             ...$record->toArray(),
             'visitor' => ['id' => $record->visitor->id, 'name' => $record->visitor->displayName()],
             'stages' => $this->workflow->stages($record->revision_id)->get(),
             'requirements' => $requirements,
             'available_actions' => (object) $this->workflow->availableActions($record, $actor, $requirements),
-        ]);
+            'final_decision' => $finalDecision ? [
+                'decision' => $finalDecision->decision,
+                'decided_by' => $finalDecision->decided_by,
+                'decided_at' => $finalDecision->decided_at,
+            ] : null,
+        ];
+
+        if ($record->status === 'referred_for_review') {
+            $profile = $record->visitor->user?->memberProfile;
+            $suggestedFirstName = $profile?->first_name ?? '';
+            $suggestedLastName = $profile?->last_name ?? '';
+            if (!$profile) {
+                $displayName = trim((string) ($record->visitor->displayName() ?? ''));
+                if ($displayName !== '') {
+                    $parts = preg_split('/\s+/', $displayName, 2);
+                    $suggestedFirstName = $parts[0] ?? '';
+                    $suggestedLastName = $parts[1] ?? '';
+                }
+            }
+            $payload['applicant_profile'] = [
+                'exists' => (bool) $profile,
+                'suggested_first_name' => $suggestedFirstName,
+                'suggested_last_name' => $suggestedLastName,
+            ];
+        }
+
+        return $this->data($payload);
     }
 
     public function history(Request $request, int $enrollment): JsonResponse
@@ -340,6 +413,20 @@ class MembershipEnrollmentController extends Controller
         ]);
 
         return $this->data($this->workflow->transition($enrollment, [...$data, 'action' => 'refer']));
+    }
+
+    public function decide(Request $request, int $enrollment): JsonResponse
+    {
+        Access::authorize($request->user(), Access::REVIEW, Access::DECIDE);
+        $data = $request->validate([
+            'decision' => ['required', Rule::in(['approved', 'declined'])],
+            'expected_stage_id' => ['required', 'integer', 'min:1'],
+            'first_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'last_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'reason' => ['required_if:decision,declined', 'nullable', 'string', 'max:500'],
+        ]);
+
+        return $this->data($this->workflow->decide($enrollment, $data));
     }
 
     public function reviewQueue(Request $request): JsonResponse

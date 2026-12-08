@@ -15,6 +15,7 @@ final class MembershipEnrollmentAccess
     public const PROGRESS = 'membership-enrollments.manage-progress';
     public const REFER = 'membership-enrollments.refer';
     public const REVIEW = 'membership-enrollments.review';
+    public const DECIDE = 'membership-enrollments.decide';
     public const VISITOR_CREATE = 'visitors.create';
     public const VISITOR_UPDATE = 'visitors.update';
     public const VISITOR_ARCHIVE = 'visitors.archive';
@@ -40,6 +41,7 @@ final class MembershipEnrollmentAccess
         self::ASSIGN => 'Reassign membership enrollments',
         self::CONFIGURE => 'Configure membership workflow drafts',
         self::ACTIVATE => 'Activate approved membership workflows',
+        self::DECIDE => 'Approve or decline referred membership applications',
     ];
 
     public const LABELS = [

@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\MemberProfile;
+use App\Models\MemberStatus;
 use App\Models\MembershipProcessEnrollment as Enrollment;
 use App\Models\User;
 use App\Models\VisitorProfile;
@@ -12,6 +14,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Role;
 
 class MembershipEnrollmentService
 {
@@ -180,41 +184,53 @@ class MembershipEnrollmentService
 
     public function availableActions(Enrollment $enrollment, User $actor, array $requirements): array
     {
-        if (!$actor->can(Access::VIEW) || $enrollment->closed_at !== null) {
+        if ($enrollment->closed_at !== null) {
             return [];
         }
 
         $actions = [];
-        $revision = $this->records('membership_workflow_revisions')->find($enrollment->revision_id);
-        $stages = $this->stages($enrollment->revision_id)->get();
-        $stage = $stages->firstWhere('id', $enrollment->current_stage_id);
-        $nextStages = $this->nextStages($enrollment, $revision, $stage->position)->pluck('id');
-        $next = $nextStages->first();
-        $inProgress = $enrollment->status === 'in_progress';
-        $requirementsMet = $this->requirementsMet($requirements);
 
-        if ($inProgress && $actor->can(Access::VERIFY) && $requirements) {
-            $actions['verify'] = true;
+        if ($actor->can(Access::VIEW)) {
+            $revision = $this->records('membership_workflow_revisions')->find($enrollment->revision_id);
+            $stages = $this->stages($enrollment->revision_id)->get();
+            $stage = $stages->firstWhere('id', $enrollment->current_stage_id);
+            $nextStages = $this->nextStages($enrollment, $revision, $stage->position)->pluck('id');
+            $next = $nextStages->first();
+            $inProgress = $enrollment->status === 'in_progress';
+            $requirementsMet = $this->requirementsMet($requirements);
+
+            if ($inProgress && $actor->can(Access::VERIFY) && $requirements) {
+                $actions['verify'] = true;
+            }
+            if ($actor->can(Access::PROGRESS)) {
+                if ($inProgress && $requirementsMet && $next) {
+                    $actions['advance'] = ['next_stage_id' => $next, 'next_stage_ids' => $nextStages->all()];
+                }
+                if ($revision->allows_pause && $inProgress) {
+                    $actions['pause'] = true;
+                }
+                if ($revision->allows_pause && $enrollment->status === 'paused') {
+                    $actions['resume'] = true;
+                }
+                if ($revision->allows_withdrawal) {
+                    $actions['withdraw'] = true;
+                }
+            }
+            if ($inProgress && $requirementsMet && $stage->allows_referral && $actor->can(Access::REFER)) {
+                $actions['refer'] = true;
+            }
+            if ($actor->can(Access::ASSIGN)) {
+                $actions['assign'] = true;
+            }
         }
-        if ($actor->can(Access::PROGRESS)) {
-            if ($inProgress && $requirementsMet && $next) {
-                $actions['advance'] = ['next_stage_id' => $next, 'next_stage_ids' => $nextStages->all()];
-            }
-            if ($revision->allows_pause && $inProgress) {
-                $actions['pause'] = true;
-            }
-            if ($revision->allows_pause && $enrollment->status === 'paused') {
-                $actions['resume'] = true;
-            }
-            if ($revision->allows_withdrawal) {
-                $actions['withdraw'] = true;
-            }
-        }
-        if ($inProgress && $requirementsMet && $stage->allows_referral && $actor->can(Access::REFER)) {
-            $actions['refer'] = true;
-        }
-        if ($actor->can(Access::ASSIGN)) {
-            $actions['assign'] = true;
+
+        if (
+            $enrollment->status === 'referred_for_review'
+            && $actor->can(Access::REVIEW)
+            && $actor->can(Access::DECIDE)
+            && ($enrollment->visitor?->user_id === null || (int) $enrollment->visitor->user_id !== (int) $actor->id)
+        ) {
+            $actions['decide'] = true;
         }
 
         return $actions;
@@ -304,6 +320,140 @@ class MembershipEnrollmentService
             'Referral is unavailable until the approved stage requirements are met.');
 
         return ['status' => 'referred_for_review', 'referred_at' => now()];
+    }
+
+    public function decide(int $id, array $data): array
+    {
+        return DB::transaction(function () use ($id, $data): array {
+            $enrollment = Enrollment::query()->lockForUpdate()->findOrFail($id);
+            $visitor = VisitorProfile::query()->lockForUpdate()->findOrFail($enrollment->visitor_profile_id);
+            $account = $visitor->user_id
+                ? User::query()->lockForUpdate()->find($visitor->user_id)
+                : null;
+
+            abort_if(
+                $enrollment->closed_at !== null || $enrollment->status !== 'referred_for_review',
+                409,
+                'This enrollment is not awaiting a membership decision.'
+            );
+            abort_if(
+                (int) $enrollment->current_stage_id !== (int) $data['expected_stage_id'],
+                409,
+                'The current stage has changed.'
+            );
+            abort_if(
+                $visitor->user_id !== null && (int) $visitor->user_id === (int) auth()->id(),
+                403,
+                'You cannot decide your own membership application.'
+            );
+
+            $decidedAt = now();
+
+            if ($data['decision'] === 'approved') {
+                abort_if($visitor->archived_at !== null, 409, 'Archived visitors cannot be approved for membership.');
+                abort_unless(
+                    $account
+                    && (int) $account->church_id === (int) $enrollment->church_id
+                    && $account->is_active === true
+                    && $account->email_verified_at !== null
+                    && $account->activation_pending_at === null,
+                    409,
+                    'The applicant account is not eligible for membership approval.'
+                );
+
+                $profile = MemberProfile::query()->where('user_id', $account->id)->lockForUpdate()->first();
+                if ($profile) {
+                    abort_if(
+                        $profile->archived_at !== null || $profile->membershipStatus?->code !== 'unclassified',
+                        409,
+                        'The applicant member profile is not eligible for membership approval.'
+                    );
+                } else {
+                    $firstName = trim((string) ($data['first_name'] ?? ''));
+                    $lastName = trim((string) ($data['last_name'] ?? ''));
+                    $missing = [];
+                    if ($firstName === '') {
+                        $missing['first_name'] = ['First name is required when creating a member profile.'];
+                    }
+                    if ($lastName === '') {
+                        $missing['last_name'] = ['Last name is required when creating a member profile.'];
+                    }
+                    if ($missing !== []) {
+                        throw ValidationException::withMessages($missing);
+                    }
+
+                    $profile = MemberProfile::query()->create([
+                        'user_id' => $account->id,
+                        'first_name' => $firstName,
+                        'last_name' => $lastName,
+                        'email' => $visitor->contactEmail() ?? $account->email,
+                        'phone_number' => $visitor->contactNumber(),
+                    ]);
+                }
+
+                $activeStatus = MemberStatus::query()->firstOrCreate(
+                    ['church_id' => $enrollment->church_id, 'code' => 'active'],
+                    ['name' => 'Active']
+                );
+
+                $beforeProfile = [
+                    'member_status_id' => $profile->member_status_id,
+                    'date_joined' => $profile->date_joined instanceof \DateTimeInterface
+                        ? $profile->date_joined->toISOString()
+                        : $profile->date_joined,
+                ];
+                $profile->member_status_id = $activeStatus->id;
+                $profile->date_joined = $profile->date_joined ?? $decidedAt;
+                $profile->save();
+                $afterProfile = [
+                    'member_status_id' => $profile->member_status_id,
+                    'date_joined' => $profile->date_joined instanceof \DateTimeInterface
+                        ? $profile->date_joined->toISOString()
+                        : $profile->date_joined,
+                ];
+                AuditTrail::record('member.approved', $profile, $beforeProfile, $afterProfile);
+
+                if ($account->hasRole('Guest', 'web') || !$account->hasAnyRole(['Member', 'Leader'], 'web')) {
+                    $beforeRoles = $account->getRoleNames()->all();
+                    if ($account->hasRole('Guest', 'web')) {
+                        $account->removeRole('Guest');
+                    }
+                    $account->assignRole(Role::findOrCreate('Member', 'web'));
+                    $account->unsetRelation('roles');
+                    AuditTrail::record('user.role_changed', $account, ['roles' => $beforeRoles], ['roles' => $account->getRoleNames()->all()]);
+                }
+
+                app(AttendanceIdentityService::class)->forMember($profile, 'membership_approval');
+            }
+
+            DB::table('membership_final_decisions')->insert([
+                'church_id' => $enrollment->church_id,
+                'enrollment_id' => $enrollment->id,
+                'decision' => $data['decision'],
+                'decided_by' => auth()->id(),
+                'decided_at' => $decidedAt,
+            ]);
+
+            $enrollment->update(['closed_at' => $decidedAt]);
+
+            $this->record(
+                $visitor,
+                $data['decision'],
+                ['closed_at' => null],
+                ['closed_at' => $enrollment->closed_at?->toISOString(), 'decision' => $data['decision']],
+                $data['reason'] ?? null,
+                $enrollment
+            );
+
+            return [
+                ...$enrollment->toArray(),
+                'final_decision' => [
+                    'decision' => $data['decision'],
+                    'decided_by' => auth()->id(),
+                    'decided_at' => $decidedAt->toISOString(),
+                ],
+            ];
+        });
     }
 
     private function record(VisitorProfile $visitor, string $event, array $before, array $after, ?string $note = null, ?Enrollment $enrollment = null): void

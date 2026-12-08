@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\{AttendanceRecord, AttendanceSession, MemberFollowUp, MemberProfile, MemberStatus, MembershipProcessEnrollment as Enrollment, User, VisitorIdentityOperation as Operation, VisitorProfile};
-use App\Services\{AttendanceIdentityService, MemberAttendanceMonitoring};
+use App\Services\{AttendanceIdentityService, MemberAttendanceMonitoring, MembershipEnrollmentService};
 use App\Support\{FollowUpAccess, MembershipEnrollmentAccess as Access};
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -20,7 +20,7 @@ class DashboardController extends Controller
         FollowUpAccess::assertChurch($user);
         $admin = $user->hasRole('Admin');
         if (!$admin && $user->hasRole('Guest')) {
-            return response()->json(['admin'=>false, 'guest'=>true, 'links'=>$this->links($user)])
+            return response()->json($this->guest($user, $monitor))
                 ->header('Cache-Control', 'private, no-store');
         }
         $data = $admin ? $this->admin($user, $monitor) : $this->member($user);
@@ -110,6 +110,98 @@ class DashboardController extends Controller
             'digital_id'=> AttendanceIdentityService::eligibleForOwnId($user) && (bool)$p,'profile'=>$profile,
             'ministries'=>$memberMinistries, 'milestones'=>$milestones, 'enrolled'=>(bool) $enrollment,
             'missing'=>$profile->filter(fn ($v) => blank($v))->keys(),'links'=>$this->links($user)];
+    }
+
+    private function guest(User $user, MemberAttendanceMonitoring $monitor): array
+    {
+        $workflow = app(MembershipEnrollmentService::class);
+        $visitor = VisitorProfile::where('user_id', $user->id)->first();
+        $activeVisitor = $visitor && $visitor->archived_at === null ? $visitor : null;
+        $enrollment = $activeVisitor?->openEnrollment;
+        $revision = $workflow->activeRevision();
+        $processStages = $revision
+            ? $workflow->stages((int) $revision->id)->pluck('label')->values()->all()
+            : [];
+
+        $enrollmentData = null;
+        if ($enrollment) {
+            $stages = $workflow->stages((int) $enrollment->revision_id)->get(['id', 'label', 'position']);
+            $currentStage = $stages->firstWhere('id', $enrollment->current_stage_id);
+            $currentPosition = $currentStage?->position ?? -1;
+
+            $latest = DB::table('membership_stage_progress')->where('church_id', $user->church_id)
+                ->where('enrollment_id', $enrollment->id)->groupBy('requirement_id')->selectRaw('MAX(id)');
+            $milestones = DB::table('membership_stage_progress as progress')
+                ->join('membership_stage_requirements as requirement', 'requirement.id', '=', 'progress.requirement_id')
+                ->where('requirement.church_id', $user->church_id)->whereIn('progress.id', $latest)
+                ->where('progress.result', 'verified')->orderBy('progress.verified_at')->orderBy('progress.id')
+                ->pluck('requirement.label')->values()->all();
+
+            $enrollmentData = [
+                'status' => $enrollment->status,
+                'stage' => $enrollment->status === 'referred_for_review'
+                    ? 'Awaiting final confirmation'
+                    : ($currentStage?->label ?? 'In progress'),
+                'stages' => $stages->map(fn ($s) => [
+                    'label' => $s->label,
+                    'current' => (int) $s->id === (int) $enrollment->current_stage_id,
+                    'completed' => $s->position < $currentPosition,
+                ])->values()->all(),
+                'milestones' => $milestones,
+            ];
+        }
+
+        $willingnessEvent = $activeVisitor?->willingness_event_id
+            ? $workflow->records('visitor_willingness_events')->find($activeVisitor->willingness_event_id)
+            : null;
+        $willingness = $willingnessEvent ? [
+            'willing' => (bool) $willingnessEvent->willing,
+            'confirmed_at' => CarbonImmutable::parse($willingnessEvent->confirmed_at, 'UTC')->toIso8601String(),
+        ] : null;
+
+        $lastDecision = null;
+        if (!$enrollment && $activeVisitor) {
+            $latestDecision = DB::table('membership_final_decisions as d')
+                ->join('membership_process_enrollments as e', 'e.id', '=', 'd.enrollment_id')
+                ->where('d.church_id', $user->church_id)
+                ->where('e.church_id', $user->church_id)
+                ->where('e.visitor_profile_id', $activeVisitor->id)
+                ->orderByDesc('d.decided_at')
+                ->orderByDesc('d.id')
+                ->first(['d.decision', 'd.decided_at']);
+            if ($latestDecision && $latestDecision->decision === 'declined') {
+                $decidedAt = CarbonImmutable::parse($latestDecision->decided_at, 'UTC');
+                $reconfirmed = $willingnessEvent && $willingnessEvent->willing
+                    && CarbonImmutable::parse($willingnessEvent->confirmed_at, 'UTC')->gt($decidedAt);
+                if (!$reconfirmed) {
+                    $lastDecision = 'declined';
+                }
+            }
+        }
+
+        $profile = $user->memberProfile;
+        $profileEligible = !$profile || ($profile->archived_at === null && $profile->membershipStatus?->code === 'unclassified');
+        $canExpressInterest = !$enrollment
+            && ($visitor === null || $visitor->archived_at === null)
+            && $user->is_active
+            && $user->email_verified_at !== null
+            && $user->activation_pending_at === null
+            && $profileEligible;
+
+        return [
+            'admin' => false,
+            'guest' => true,
+            'timezone' => $monitor->timezone,
+            'name' => $user->name,
+            'links' => $this->links($user),
+            'membership_journey' => [
+                'can_express_interest' => $canExpressInterest,
+                'willingness' => $willingness,
+                'process_stages' => $processStages,
+                'enrollment' => $enrollmentData,
+                'last_decision' => $lastDecision,
+            ],
+        ];
     }
 
     private function links(User $user)
