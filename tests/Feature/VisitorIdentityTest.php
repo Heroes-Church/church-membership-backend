@@ -25,6 +25,7 @@ class VisitorIdentityTest extends TestCase
     {
         parent::setUp();
         config(['mail.default' => 'array']);
+        config(['services.frontend.url' => 'https://members.example.test']);
         Mail::fake();
     }
 
@@ -79,7 +80,13 @@ class VisitorIdentityTest extends TestCase
             ->assertJsonMissingPath('data.operation.challenge_digest');
         $account = $visitor->fresh()->user;
         $challenge = Operation::firstOrFail();
-        $code = Mail::sent(VerificationCodeMail::class)->first()->otp;
+        $mail = Mail::sent(VerificationCodeMail::class)->first();
+        $code = $mail->otp;
+        $this->assertSame(
+            'https://members.example.test/activate-visitor?email=claim%40example.test',
+            $mail->activationUrl
+        );
+        $this->assertStringContainsString($mail->activationUrl, $mail->render());
         $this->assertTrue(Hash::check($code, $challenge->challenge_digest));
         $this->assertNotSame($code, $challenge->challenge_digest);
         $this->assertTrue($account->hasRole('Guest'));

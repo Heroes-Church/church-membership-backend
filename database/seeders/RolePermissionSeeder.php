@@ -54,6 +54,10 @@ class RolePermissionSeeder extends Seeder
             ...array_keys(MembershipEnrollmentAccess::MANAGEMENT_LABELS),
             ...array_keys(MembershipEnrollmentAccess::IDENTITY_LABELS),
         ];
+        $membershipAdminPermissions = [
+            ...array_keys(MembershipEnrollmentAccess::LABELS),
+            ...array_keys(MembershipEnrollmentAccess::MANAGEMENT_LABELS),
+        ];
 
         foreach ([...$permissionNames, ...$developerExtraPermissions] as $name) {
             Permission::findOrCreate($name, 'web');
@@ -120,6 +124,7 @@ class RolePermissionSeeder extends Seeder
             'profile.view-own',
             'profile.update-own',
         ]);
+        $admin->givePermissionTo($membershipAdminPermissions);
 
         if ($developer) {
             $developer->syncPermissions(array_values(array_diff(

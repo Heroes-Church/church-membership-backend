@@ -8,5 +8,6 @@
 
 <p>This code expires in 10 minutes. If you did not request this, you may ignore this email.</p>
 @if ($visitorActivation)
-    <p>Your visitor account is awaiting activation. Open HeroesCIMS and choose Activate visitor account. Under My Account Status, enter this code and set your password.</p>
+    <p>Your visitor account is awaiting activation. Use the link below and enter this code to choose your password.</p>
+    <p><a href="{{ $activationUrl }}">Activate visitor account</a></p>
 @endif

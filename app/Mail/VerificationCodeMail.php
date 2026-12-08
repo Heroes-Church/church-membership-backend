@@ -12,12 +12,18 @@ class VerificationCodeMail extends Mailable
 {
     use Queueable, SerializesModels;
 
-    public function __construct(public readonly string $otp, public readonly bool $visitorActivation = false) {}
+    public function __construct(
+        public readonly string $otp,
+        public readonly bool $visitorActivation = false,
+        public readonly ?string $activationUrl = null,
+    ) {}
 
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Heroes Church email verification'
+            subject: $this->visitorActivation
+                ? 'Activate your Heroes Church visitor account'
+                : 'Heroes Church email verification'
         );
     }
 

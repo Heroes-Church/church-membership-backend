@@ -14,6 +14,34 @@ class AdminRouteAccessTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_admin_role_is_visible_as_a_read_only_system_role_with_its_permissions(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $admin = User::factory()->create()->assignRole('Admin');
+        Sanctum::actingAs($admin);
+
+        $roles = collect($this->getJson('/api/v1/admin/access')->assertOk()->json('roles'))->keyBy('name');
+        $systemRole = $roles->get('Admin');
+
+        $this->assertNotNull($systemRole);
+        $this->assertTrue($systemRole['system']);
+        $this->assertFalse($systemRole['editable']);
+        $this->assertFalse($systemRole['assignable']);
+        $this->assertSame($systemRole['permissions'], collect($systemRole['permission_details'])->pluck('id')->all());
+        $this->assertContains('members.view', collect($systemRole['permission_details'])->pluck('route')->all());
+        $this->assertContains('users.view', collect($systemRole['permission_details'])->pluck('route')->all());
+
+        foreach (['Guest', 'Member', 'Leader'] as $name) {
+            $this->assertTrue($roles->has($name));
+            $this->assertTrue($roles[$name]['system']);
+            $this->assertFalse($roles[$name]['editable']);
+        }
+        $this->assertContains(
+            'profile.view-own',
+            collect($roles['Guest']['permission_details'])->pluck('route')->all(),
+        );
+    }
+
     public function test_follow_up_permissions_are_discoverable_and_assignable_through_custom_roles(): void
     {
         $this->seed(RolePermissionSeeder::class);
@@ -114,9 +142,14 @@ class AdminRouteAccessTest extends TestCase
         $this->assertModelMissing($token);
         $this->assertDatabaseHas('audit_logs', ['action' => 'user.role_changed', 'subject_id' => $guest->id]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'user.permissions_changed', 'subject_id' => $guest->id]);
-        $this->getJson($access)->assertOk()->assertJsonCount(1, 'members')
+        $membersResponse = $this->getJson($access)->assertOk()->assertJsonCount(1, 'members')
             ->assertJsonPath('members.0.standard_roles', ['Member'])
-            ->assertJsonPath('members.0.direct_permission_ids', [$permission]);
+            ->assertJsonPath('members.0.direct_permission_ids', [$permission])
+            ->assertJsonPath('members.0.account_status', 'active');
+        $this->assertSame(
+            $guest->created_at->toDateString(),
+            substr($membersResponse->json('members.0.joined_at'), 0, 10),
+        );
 
         Sanctum::actingAs($guest->fresh());
         $this->getJson('/api/v1/members')->assertOk();
@@ -134,6 +167,31 @@ class AdminRouteAccessTest extends TestCase
         $this->assertTrue($guest->fresh()->hasDirectPermission('profile.view-own'));
         Sanctum::actingAs($guest->fresh());
         $this->getJson('/api/v1/members')->assertForbidden();
+    }
+
+    public function test_member_access_includes_account_status_and_join_date(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $admin = User::factory()->create()->assignRole('Admin');
+        $active = User::factory()->create()->assignRole('Guest');
+        $pending = User::factory()->create([
+            'is_active' => false,
+            'activation_pending_at' => now(),
+        ])->assignRole('Guest');
+        $inactive = User::factory()->create(['is_active' => false])->assignRole('Guest');
+        $unverified = User::factory()->unverified()->create()->assignRole('Guest');
+
+        Sanctum::actingAs($admin);
+        $members = collect($this->getJson('/api/v1/admin/access')->assertOk()->json('members'))->keyBy('id');
+
+        $this->assertSame('active', $members[$active->id]['account_status']);
+        $this->assertSame('pending', $members[$pending->id]['account_status']);
+        $this->assertSame('inactive', $members[$inactive->id]['account_status']);
+        $this->assertSame('unverified', $members[$unverified->id]['account_status']);
+        $this->assertSame(
+            $active->created_at->toDateString(),
+            substr($members[$active->id]['joined_at'], 0, 10),
+        );
     }
 
     public function test_member_access_updates_respect_role_eligibility_and_permission_scope(): void

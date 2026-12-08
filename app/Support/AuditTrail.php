@@ -16,7 +16,7 @@ class AuditTrail
     ): void {
         DB::table('audit_logs')->insert([
             'church_id' => $subject->church_id ?? app(CurrentChurch::class)->id(),
-            'actor_user_id' => in_array($source, ['demo_seeder', 'cli_rbac_reconcile'], true) ? null : auth()->id(),
+            'actor_user_id' => in_array($source, ['demo_seeder', 'cli_rbac_reconcile', 'public_check_in'], true) ? null : auth()->id(),
             'action' => $event,
             'subject_type' => $subject->getTable(),
             'subject_id' => $subject->getKey(),

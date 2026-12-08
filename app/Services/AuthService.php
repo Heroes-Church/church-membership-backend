@@ -8,10 +8,12 @@ use App\Models\VisitorProfile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use App\Support\CurrentChurch;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 class AuthService
 {
@@ -296,6 +298,7 @@ class AuthService
         if (User::query()->where('email', $email)->whereNotNull('activation_pending_at')->exists()) {
             throw ValidationException::withMessages(['email' => ['This email address is already in use.']]);
         }
+        $this->assertOtpDeliveryConfigured();
         $registration['password'] = Hash::make($registration['password']);
 
         Cache::put(
@@ -309,6 +312,7 @@ class AuthService
 
     private function sendOtp(string $email): void
     {
+        $this->assertOtpDeliveryConfigured();
         $otp = (string) random_int(100000, 999999);
         $expiresAt = now()->addMinutes(self::OTP_TTL_MINUTES);
 
@@ -324,7 +328,49 @@ class AuthService
             $expiresAt
         );
 
-        Mail::to($email)->send(new VerificationCodeMail($otp));
+        try {
+            Mail::to($email)->send(new VerificationCodeMail($otp));
+        } catch (TransportExceptionInterface $exception) {
+            $error = preg_replace(
+                '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i',
+                '[redacted-email]',
+                $exception->getMessage()
+            );
+            $mailerPassword = (string) config("mail.mailers.".config('mail.default').".password");
+            if ($mailerPassword !== '') {
+                $error = str_replace($mailerPassword, '[redacted]', $error);
+            }
+            Log::error('OTP email delivery failed.', [
+                'exception_class' => get_class($exception),
+                'error' => $error,
+            ]);
+
+            Cache::forget($this->otpCacheKey($email));
+            Cache::forget($this->otpAttemptsCacheKey($email));
+            Cache::forget($this->pendingRegistrationCacheKey($email));
+
+            throw ValidationException::withMessages([
+                'email' => ['Unable to deliver the verification email. Ask the administrator to check mail settings and try again.'],
+            ]);
+        }
+    }
+
+    private function assertOtpDeliveryConfigured(): void
+    {
+        $mailer = (string) config('mail.default');
+        $transport = config("mail.mailers.$mailer.transport");
+        $deliverableTransports = ['smtp', 'ses', 'ses-v2', 'postmark', 'mailgun', 'resend'];
+
+        if (
+            in_array($transport, $deliverableTransports, true)
+            || ($transport === 'array' && app()->environment('testing'))
+        ) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'email' => ['Email delivery is not configured. Set MAIL_MAILER to a working SMTP or email provider before registering.'],
+        ]);
     }
 
     private function throwInvalidOtp(?User $user): never

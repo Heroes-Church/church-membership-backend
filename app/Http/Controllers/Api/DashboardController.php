@@ -3,13 +3,15 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\{AttendanceRecord, AttendanceSession, MemberFollowUp, MemberProfile, MemberStatus, MembershipProcessEnrollment as Enrollment, User, VisitorIdentityOperation as Operation, VisitorProfile};
+use App\Models\{AttendanceRecord, AttendanceSession, MemberFollowUp, MemberProfile, MemberStatus, MembershipProcessEnrollment as Enrollment, MinistryInterest, User, VisitorIdentityOperation as Operation, VisitorProfile};
 use App\Services\{AttendanceIdentityService, MemberAttendanceMonitoring};
 use App\Support\{FollowUpAccess, MembershipEnrollmentAccess as Access};
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Str;
 
 class DashboardController extends Controller
@@ -56,6 +58,120 @@ class DashboardController extends Controller
         $entries = $this->attendance($request->user())->skip(($page-1)*20)->take(21)->map(fn ($r) => $this->entry($r))->values()->all();
         $rows = new Paginator($entries, 20, $page, ['path' => $request->url()]);
         return response()->json($rows)->header('Cache-Control', 'private, no-store');
+    }
+
+    public function attendanceTrend(Request $request, MemberAttendanceMonitoring $monitor)
+    {
+        $user = $request->user();
+        FollowUpAccess::assertChurch($user);
+        abort_unless($user->can('attendance.reports.view'), 403);
+        $filters = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'method' => ['sometimes', Rule::in(['all', 'manual', 'qr'])],
+            'session_type' => ['sometimes', Rule::in(['all', 'sunday_service', 'event'])],
+        ]);
+        if ($filters['to'] > $monitor->localNow->toDateString()) {
+            throw ValidationException::withMessages([
+                'to' => ['The end date may not be in the future.'],
+            ]);
+        }
+
+        $timezone = $monitor->timezone;
+        $start = CarbonImmutable::createFromFormat('!Y-m-d', $filters['from'], $timezone);
+        $end = CarbonImmutable::createFromFormat('!Y-m-d', $filters['to'], $timezone)->endOfDay();
+        $periodEnd = $end->startOfDay();
+        $duration = (int) $start->diffInDays($periodEnd) + 1;
+        if ($periodEnd->gt($start->addYearsNoOverflow(5))) {
+            throw ValidationException::withMessages([
+                'to' => ['The selected attendance period may not exceed five years.'],
+            ]);
+        }
+
+        $previousEnd = $start->subDay()->endOfDay();
+        $previousStart = $previousEnd->subDays($duration - 1)->startOfDay();
+        $method = $filters['method'] ?? 'all';
+        $sessionType = $filters['session_type'] ?? 'all';
+        $sessions = AttendanceSession::query()
+            ->whereBetween('started_at', [$previousStart->utc(), $end->utc()])
+            ->where('started_at', '<=', now())
+            ->when($sessionType !== 'all', fn ($query) => $query->where('session_type', $sessionType))
+            ->withCount(['records as attendees' => fn ($query) => $query
+                ->where(function ($attendees): void {
+                    $attendees->whereNotNull('checked_in_by')
+                        ->orWhereNotNull('guest_first_name');
+                })
+                ->where('checked_in_at', '<=', now())
+                ->when($method !== 'all', fn ($query) => $query->where('check_in_method', $method))])
+            ->get(['id', 'started_at', 'session_type', 'congregation']);
+
+        $bucketCount = $duration <= 31
+            ? $duration
+            : ($duration <= 180
+                ? min(60, (int) ceil($duration / 7))
+                : min(60, max(1, (int) round($duration * 12 / 365.2425))));
+        $currentSeries = array_fill(0, $bucketCount, 0);
+        $previousSeries = array_fill(0, $bucketCount, 0);
+        $currentTotal = 0;
+        $previousTotal = 0;
+        $series = [
+            'events' => array_fill(0, $bucketCount, 0),
+            'tagalog_sunday_service' => array_fill(0, $bucketCount, 0),
+            'english_sunday_service' => array_fill(0, $bucketCount, 0),
+        ];
+        $unclassifiedTotal = 0;
+
+        foreach ($sessions as $session) {
+            $localDate = $session->started_at->copy()->timezone($timezone)->startOfDay();
+            $isCurrent = $localDate->betweenIncluded($start, $end->startOfDay());
+            $periodStart = $isCurrent ? $start : $previousStart;
+            $dayIndex = (int) $periodStart->diffInDays($localDate);
+            $bucket = min($bucketCount - 1, (int) floor($dayIndex * $bucketCount / $duration));
+            $attendees = (int) $session->attendees;
+
+            if ($isCurrent) {
+                $currentSeries[$bucket] += $attendees;
+                $currentTotal += $attendees;
+                if ($session->session_type === 'event') {
+                    $series['events'][$bucket] += $attendees;
+                } elseif ($session->congregation === 'tagalog') {
+                    $series['tagalog_sunday_service'][$bucket] += $attendees;
+                } elseif ($session->congregation === 'english') {
+                    $series['english_sunday_service'][$bucket] += $attendees;
+                } else {
+                    $unclassifiedTotal += $attendees;
+                }
+            } elseif ($localDate->betweenIncluded($previousStart, $previousEnd->startOfDay())) {
+                $previousSeries[$bucket] += $attendees;
+                $previousTotal += $attendees;
+            }
+        }
+
+        $change = $previousTotal > 0
+            ? round((($currentTotal - $previousTotal) / $previousTotal) * 100, 1)
+            : ($currentTotal === 0 ? 0.0 : null);
+        $trend = $currentTotal > $previousTotal ? 'up' : ($currentTotal < $previousTotal ? 'down' : 'maintained');
+        $labels = [];
+        for ($index = 0; $index < $bucketCount; $index++) {
+            $offset = (int) floor($index * $duration / $bucketCount);
+            $labels[] = $start->addDays($offset)->format($duration > 180 ? 'M Y' : 'M j');
+        }
+
+        return response()->json([
+            'from' => $start->toDateString(),
+            'to' => $end->toDateString(),
+            'method' => $method,
+            'session_type' => $sessionType,
+            'total' => $currentTotal,
+            'previous_total' => $previousTotal,
+            'change_percent' => $change,
+            'trend' => $trend,
+            'labels' => $labels,
+            'current' => $currentSeries,
+            'previous' => $previousSeries,
+            'series' => $series,
+            'unclassified_total' => $unclassifiedTotal,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     private function member(User $user): array
@@ -128,7 +244,9 @@ class DashboardController extends Controller
         if (!$latest) return [];
         $start = $latest->started_at->toImmutable()->timezone($zone)->startOfDay();
         return AttendanceSession::where('started_at','>=',$start->utc())->where('started_at','<',$start->addDay()->utc())
-            ->where('started_at','<=',now())->withCount(['records as check_ins'=>fn ($q) => $q->whereNotNull('checked_in_by')->where('checked_in_at','<=',now())])
+            ->where('started_at','<=',now())->withCount(['records as check_ins'=>fn ($q) => $q
+                ->where(fn ($records) => $records->whereNotNull('checked_in_by')->orWhereNotNull('guest_first_name'))
+                ->where('checked_in_at','<=',now())])
             ->orderBy('started_at')->get()->map(fn ($s) => $s->only('id','title','status','started_at','check_ins'))->all();
     }
 
@@ -137,9 +255,87 @@ class DashboardController extends Controller
         $data = ['tasks'=>[], 'register'=>$u->can(Access::VISITORS) && $u->can(Access::VISITOR_CREATE),
             'directory'=>$u->can('members.view'),'manage_attendance'=>$u->can('attendance.sessions.view')];
         if ($data['manage_attendance'] && $u->can('attendance.reports.view')) $data['sunday'] = $this->sunday($monitor->timezone);
+        if ($data['manage_attendance']) {
+            $data['upcoming_events'] = AttendanceSession::query()->where('session_type', 'event')
+                ->where('status', 'open')->where('started_at', '>=', now())
+                ->orderBy('started_at')->orderBy('id')->limit(6)
+                ->get(['id', 'title', 'venue', 'started_at']);
+        }
         if ($data['directory']) {
             $counts = MemberProfile::whereNull('archived_at')->selectRaw('member_status_id, count(*) as total')->groupBy('member_status_id')->pluck('total','member_status_id');
             $data['statuses'] = MemberStatus::orderBy('name')->get()->map(fn ($s) => ['name'=>$s->name, 'count'=>(int)$counts->get($s->id,0)]);
+            $data['total_members'] = (int) $counts->sum();
+            $activeCodes = array_diff(config('member-follow-ups.recognized_active_statuses', []), ['unclassified']);
+            $activeStatusIds = MemberStatus::whereIn('code', $activeCodes)->select('id');
+            $activeMembers = MemberProfile::query()->whereNull('archived_at')->whereIn('member_status_id', $activeStatusIds)
+                ->orderByRaw('date_joined IS NULL')->orderByDesc('date_joined')->orderByDesc('id')->limit(8)
+                ->get(['id', 'first_name', 'last_name', 'date_joined', 'created_at']);
+            $data['active_members_configured'] = count($activeCodes) > 0;
+            $data['active_members'] = $activeMembers->map(fn ($member) => [
+                'id' => $member->id,
+                'name' => trim($member->first_name.' '.$member->last_name),
+                'since' => $member->date_joined ?? $member->created_at,
+            ]);
+            $birthdayKeys = collect(range(0, 6))
+                ->map(fn ($days) => $monitor->localNow->addDays($days))
+                ->keyBy(fn ($day) => $day->format('m-d'));
+            $birthdayExpression = match (DB::connection()->getDriverName()) {
+                'mysql' => "DATE_FORMAT(date_of_birth, '%m-%d')",
+                'pgsql' => "TO_CHAR(date_of_birth, 'MM-DD')",
+                'sqlite' => "strftime('%m-%d', date_of_birth)",
+                'sqlsrv' => "FORMAT(date_of_birth, 'MM-dd')",
+                default => null,
+            };
+            if ($birthdayExpression !== null) {
+                $keys = $birthdayKeys->keys()->all();
+                $order = 'CASE '.$birthdayExpression;
+                foreach ($keys as $index => $key) {
+                    $order .= ' WHEN ? THEN '.$index;
+                }
+                $order .= ' ELSE '.count($keys).' END';
+                $data['birthdays'] = MemberProfile::query()->whereNull('archived_at')
+                    ->whereNotNull('date_of_birth')
+                    ->whereIn(DB::raw($birthdayExpression), $keys)
+                    ->orderByRaw($order, $keys)
+                    ->limit(8)
+                    ->get(['id', 'first_name', 'last_name', 'date_of_birth'])
+                    ->map(fn ($member) => [
+                        'id' => $member->id,
+                        'name' => trim($member->first_name.' '.$member->last_name),
+                        'next_birthday' => $birthdayKeys[$member->date_of_birth->format('m-d')]->toDateString(),
+                    ]);
+            }
+        }
+        if ($u->can(Access::VISITORS)) {
+            $data['newcomers'] = VisitorProfile::query()->whereNull('archived_at')
+                ->where('classification', 'newcomer')
+                ->with('user:id,name')
+                ->orderByRaw('COALESCE(registered_at, created_at) DESC')
+                ->orderByDesc('id')
+                ->limit(5)
+                ->get(['id', 'user_id', 'name', 'registered_at', 'created_at'])
+                ->map(fn ($visitor) => [
+                    'id' => $visitor->id,
+                    'name' => $visitor->displayName(),
+                    'registered_at' => $visitor->registered_at ?? $visitor->created_at,
+                ]);
+        }
+        if ($u->can(Access::VISITORS) || $u->can('attendance.visitors.register')) {
+            $data['total_guests'] = VisitorProfile::whereNull('archived_at')->count();
+        }
+        $publishedAnnouncements = DB::table('announcements')->where('church_id', $u->church_id)
+            ->where('is_active', true)->whereNotNull('published_at')->where('published_at', '<=', now());
+        $data['total_announcements'] = (clone $publishedAnnouncements)->count();
+        $announcements = $publishedAnnouncements->latest('published_at')->orderByDesc('id')->limit(3)
+            ->get(['id', 'title', 'body', 'published_at']);
+        $data['announcements'] = $announcements->map(fn ($announcement) => [
+            'id' => $announcement->id,
+            'title' => $announcement->title,
+            'body' => Str::limit(strip_tags($announcement->body), 180),
+            'published_at' => CarbonImmutable::parse($announcement->published_at)->toIso8601String(),
+        ]);
+        if ($u->can('ministries.interests.view')) {
+            $data['total_serving_requests'] = MinistryInterest::query()->where('status', 'pending')->count();
         }
         if ($u->can(Access::REVIEW)) {
             $data['reviews'] = Enrollment::where('status','referred_for_review')->whereNull('closed_at')->count();

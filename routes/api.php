@@ -20,9 +20,17 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AttendanceSessionController;
 use App\Http\Controllers\Api\AttendanceIdentityController;
 use App\Http\Controllers\Api\AttendanceQrController;
+use App\Http\Controllers\Api\PublicAttendanceCheckInController;
+use App\Http\Controllers\Api\RecurringAttendanceScheduleController;
 
 Route::prefix('v1')->group(function (): void {
     Route::get('church-settings', [ChurchSettingsController::class, 'show']);
+    Route::middleware('throttle:300,1')->prefix('public/attendance')->group(function (): void {
+        Route::get('{token}', [PublicAttendanceCheckInController::class, 'show'])
+            ->where('token', '[a-f0-9]{64}');
+        Route::post('{token}', [PublicAttendanceCheckInController::class, 'checkIn'])
+            ->where('token', '[a-f0-9]{64}');
+    });
 
     Route::prefix('auth')->group(function (): void {
         Route::post('register', [AuthController::class, 'register'])
@@ -49,6 +57,7 @@ Route::prefix('v1')->group(function (): void {
 
     Route::middleware(['auth:sanctum', RequireActivatedAccount::class])->group(function (): void {
         Route::get('dashboard', [\App\Http\Controllers\Api\DashboardController::class, 'show']);
+        Route::get('dashboard/attendance', [\App\Http\Controllers\Api\DashboardController::class, 'attendanceTrend']);
         Route::get('dashboard/attendance-history', [\App\Http\Controllers\Api\DashboardController::class, 'history']);
 
         Route::prefix('ministries')
@@ -244,20 +253,38 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('permission:attendance.sessions.view');
             Route::post('/', [AttendanceSessionController::class, 'store'])
                 ->middleware('permission:attendance.sessions.manage');
+            Route::patch('{attendanceSession}/type', [AttendanceSessionController::class, 'updateType'])
+                ->middleware('permission:attendance.sessions.manage');
             Route::get('{attendanceSession}', [AttendanceSessionController::class, 'show'])
                 ->middleware('permission:attendance.sessions.view');
             Route::get('{attendanceSession}/records', [AttendanceSessionController::class, 'records'])
                 ->middleware('permission:attendance.reports.view');
+            Route::delete('{attendanceSession}/records/{record}', [AttendanceSessionController::class, 'destroyRecord'])
+                ->middleware('permission:attendance.sessions.manage');
             Route::post('{attendanceSession}/check-ins', [AttendanceSessionController::class, 'checkIn'])
                 ->middleware('permission:attendance.check-in.record');
             Route::get('{attendanceSession}/eligible-members', [AttendanceSessionController::class, 'eligibleMembers'])
                 ->middleware(['permission:attendance.sessions.view', 'permission:attendance.check-in.record']);
             Route::patch('{attendanceSession}/close', [AttendanceSessionController::class, 'close'])
                 ->middleware('permission:attendance.sessions.manage');
+            Route::post('{attendanceSession}/public-link', [AttendanceSessionController::class, 'publicLink'])
+                ->middleware('permission:attendance.sessions.manage');
+            Route::delete('{attendanceSession}', [AttendanceSessionController::class, 'destroy'])
+                ->middleware('permission:attendance.sessions.manage');
             Route::post('{attendanceSession}/qr/resolve', [AttendanceQrController::class, 'resolve'])
                 ->middleware('permission:attendance.check-in.record');
             Route::post('{attendanceSession}/qr/confirm', [AttendanceQrController::class, 'confirm'])
                 ->middleware('permission:attendance.check-in.record');
         });
+
+        Route::prefix('attendance/recurring-schedules')->group(function (): void {
+            Route::get('/', [RecurringAttendanceScheduleController::class, 'index'])
+                ->middleware('permission:attendance.sessions.view');
+            Route::post('/', [RecurringAttendanceScheduleController::class, 'store'])
+                ->middleware('permission:attendance.sessions.manage');
+            Route::patch('{schedule}', [RecurringAttendanceScheduleController::class, 'update'])
+                ->middleware('permission:attendance.sessions.manage');
+        });
+
     });
 });

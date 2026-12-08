@@ -116,6 +116,67 @@ class AccessController
                 ->distinct()->pluck('role_id')->all()
             : [];
         $ownRoles = $request->user()->roles->modelKeys();
+        $roleOptions = $roles->map(fn ($role) => [
+            'id' => $role->id, 'name' => $role->name, 'label' => substr(strrchr($role->name, ':'), 1),
+            'permissions' => $role->permissions->modelKeys(),
+            'assignable' => $this->canAssign($role, $permissionIds),
+            'editable' => !self::isProtectedRole($role)
+                && ($request->user()->hasRole('Admin', 'web') || $this->canAssign($role, $permissionIds)),
+            'additions_allowed' => !in_array($role->id, $boundRoles) && !in_array($role->id, $ownRoles),
+        ])->values();
+        if ($request->user()->hasRole('Admin', 'web')) {
+            $systemRoleNames = ['Admin', ...self::STANDARD_ROLES];
+            $systemPermissionLabels = self::FOLLOW_UP_LABELS + self::ATTENDANCE_LABELS
+                + MembershipEnrollmentAccess::LABELS
+                + MembershipEnrollmentAccess::MANAGEMENT_LABELS
+                + MembershipEnrollmentAccess::IDENTITY_LABELS
+                + MinistryAccess::LABELS + [
+                    'members.view' => 'View the member directory',
+                    'members.create' => 'Add members',
+                    'members.update' => 'Update member profiles',
+                    'members.archive' => 'Archive members',
+                    'members.restore' => 'Restore members',
+                    'users.view' => 'View user accounts',
+                    'users.create' => 'Add user accounts',
+                    'users.update' => 'Update user accounts',
+                    'users.delete' => 'Delete user accounts',
+                    'family-groups.view' => 'View family groups',
+                    'family-groups.manage' => 'Manage family groups',
+                    'settings.manage' => 'Manage church settings',
+                    'attendance.manage' => 'Manage attendance',
+                    'roles.manage' => 'Manage roles and permissions',
+                    MinistryAccess::CHURCH_WIDE => 'Manage church-wide ministry access',
+                    'profile.view-own' => 'View your own profile',
+                    'profile.update-own' => 'Update your own profile',
+                ];
+            $systemRoles = Role::query()->where('guard_name', 'web')->whereIn('name', $systemRoleNames)
+                ->with('permissions')->get()->keyBy('name');
+            $systemRoleOptions = collect();
+            foreach ($systemRoleNames as $systemRoleName) {
+                $systemRole = $systemRoles->get($systemRoleName);
+                if (!$systemRole) {
+                    continue;
+                }
+                $systemPermissions = $systemRole->permissions->sortBy('name')->values();
+                $systemRoleOptions->push([
+                    'id' => $systemRole->id,
+                    'name' => $systemRole->name,
+                    'label' => $systemRole->name,
+                    'permissions' => $systemPermissions->modelKeys(),
+                    'permission_details' => $systemPermissions->map(fn (Permission $permission) => [
+                        'id' => $permission->id,
+                        'label' => $systemPermissionLabels[$permission->name]
+                            ?? substr($permission->name, strrpos('.'.$permission->name, '.')),
+                        'route' => $permission->name,
+                    ])->all(),
+                    'assignable' => false,
+                    'editable' => false,
+                    'additions_allowed' => false,
+                    'system' => true,
+                ]);
+            }
+            $roleOptions = $systemRoleOptions->concat($roleOptions);
+        }
         $members = User::query()->where('church_id', $request->user()->church_id)
             ->whereKeyNot($request->user()->id)
             ->whereDoesntHave('roles', fn (Builder $query) => $query->whereIn('name', self::PROTECTED_ROLES))
@@ -124,14 +185,7 @@ class AccessController
         return [
             'routes' => $routes,
             'permissions' => $permissions,
-            'roles' => $roles->map(fn ($role) => [
-                'id' => $role->id, 'name' => $role->name, 'label' => substr(strrchr($role->name, ':'), 1),
-                'permissions' => $role->permissions->modelKeys(),
-                'assignable' => $this->canAssign($role, $permissionIds),
-                'editable' => !self::isProtectedRole($role)
-                    && ($request->user()->hasRole('Admin', 'web') || $this->canAssign($role, $permissionIds)),
-                'additions_allowed' => !in_array($role->id, $boundRoles) && !in_array($role->id, $ownRoles),
-            ]),
+            'roles' => $roleOptions,
             'standard_roles' => $request->user()->hasRole('Admin', 'web') ? self::STANDARD_ROLES : [],
             'members' => $members->map(fn (User $member) => $this->memberAccess($member, $roleIds, $permissionIds)),
         ];
@@ -148,6 +202,10 @@ class AccessController
             'id' => $member->id,
             'name' => $member->name,
             'email' => $member->email,
+            'account_status' => $member->activation_pending_at
+                ? 'pending'
+                : (! $member->is_active ? 'inactive' : ($member->email_verified_at ? 'active' : 'unverified')),
+            'joined_at' => $member->created_at?->toISOString(),
             'standard_roles' => $member->getRoleNames()->intersect(self::STANDARD_ROLES)->values()->all(),
             'custom_role_ids' => array_values(array_intersect($member->roles->modelKeys(), $roleIds)),
             'direct_permission_ids' => array_values(array_intersect($member->permissions->modelKeys(), $permissionIds)),

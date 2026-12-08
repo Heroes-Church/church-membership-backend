@@ -11,6 +11,8 @@ class AttendanceSession extends Model
 {
     use BelongsToChurch;
 
+    protected $hidden = ['public_checkin_token_hash', 'encrypted_public_checkin_token'];
+
     protected static function booted(): void
     {
         static::creating(function (self $session): void {
@@ -24,11 +26,16 @@ class AttendanceSession extends Model
     protected $fillable = [
         'service_id',
         'title',
+        'session_type',
+        'congregation',
+        'venue',
         'status',
         'started_at',
         'ended_at',
         'started_by',
         'ended_by',
+        'recurring_schedule_id',
+        'service_date',
     ];
 
     protected function casts(): array
@@ -36,6 +43,7 @@ class AttendanceSession extends Model
         return [
             'started_at' => 'datetime',
             'ended_at' => 'datetime',
+            'service_date' => 'date:Y-m-d',
         ];
     }
 
@@ -52,5 +60,10 @@ class AttendanceSession extends Model
     public function endedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'ended_by');
+    }
+
+    public function recurringSchedule(): BelongsTo
+    {
+        return $this->belongsTo(RecurringAttendanceSchedule::class, 'recurring_schedule_id');
     }
 }
