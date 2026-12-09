@@ -34,6 +34,11 @@ class AttendanceIdentity extends Model
         return $this->hasOne(AttendanceCredential::class)->whereNull('revoked_at');
     }
 
+    public function latestCredential(): HasOne
+    {
+        return $this->hasOne(AttendanceCredential::class)->latestOfMany();
+    }
+
     public function attendanceRecords(): HasMany
     {
         return $this->hasMany(AttendanceRecord::class);

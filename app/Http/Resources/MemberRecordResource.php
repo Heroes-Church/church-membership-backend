@@ -43,11 +43,16 @@ class MemberRecordResource extends JsonResource
             'restored_by' => $this->whenLoaded('restoredBy', fn () => $this->restoredBy?->only(['id', 'name'])),
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
+            'membership_status' => $this->membershipStatus?->only(['code', 'name']),
+            'date_joined' => $this->date_joined,
+            'account_status' => $this->user_id === null ? 'no_linked_account' :
+                ($this->archived_at === null ? 'active' : 'deactivated'),
+            'attendance_identity_id' => $this->attendanceIdentity?->id,
+            'digital_id_credential_id' => $this->attendanceIdentity?->activeCredential?->id,
+            'digital_id_status' => $this->attendanceIdentity?->activeCredential
+                ? 'active'
+                : ($this->attendanceIdentity?->latestCredential ? 'revoked' : 'not_issued'),
             $this->mergeWhen($monitoring instanceof MemberAttendanceMonitoring, fn () => [
-                'membership_status' => $this->membershipStatus?->only(['code', 'name']),
-                'date_joined' => $this->date_joined,
-                'account_status' => $this->user_id === null ? 'no_linked_account' :
-                    ($this->archived_at === null ? 'active' : 'deactivated'),
                 'attendance_summary' => $monitoring->summary($this->resource),
                 'follow_up_summary' => ['status' => $this->monitoring_case_status],
             ]),

@@ -18,6 +18,11 @@ class MinistryRoleAssignment extends Model
         return $this->belongsTo(User::class, 'user_id');
     }
 
+    public function ministry(): BelongsTo
+    {
+        return $this->belongsTo(Ministry::class);
+    }
+
     public function role(): BelongsTo
     {
         return $this->belongsTo(Role::class);

@@ -26,6 +26,7 @@ class UpdateMemberRecordRequest extends FormRequest
             'barangay' => ['sometimes', 'nullable', 'string', 'max:100'],
             'street_address' => ['sometimes', 'nullable', 'string', 'max:255'],
             'zip_code' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'membership_status' => ['sometimes', 'required', Rule::in(['unclassified', 'active'])],
         ];
     }
 }

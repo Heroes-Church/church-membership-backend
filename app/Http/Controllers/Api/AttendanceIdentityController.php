@@ -5,12 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceCredential;
 use App\Models\AttendanceIdentity;
+use App\Models\MemberProfile;
+use App\Models\MinistryRoleAssignment;
 use App\Services\AttendanceCredentialService;
 use App\Services\AttendanceIdentityService;
-use App\Models\MemberProfile;
 use App\Support\CurrentChurch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class AttendanceIdentityController extends Controller
@@ -72,6 +74,94 @@ class AttendanceIdentityController extends Controller
         ]]);
     }
 
+    public function batch(Request $request, AttendanceIdentityService $identities): JsonResponse
+    {
+        $data = $request->validate([
+            'action' => ['required', Rule::in(['issue', 'replace', 'revoke'])],
+            'member_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'member_ids.*' => ['required', 'integer', 'distinct'],
+            'reason' => ['required_if:action,replace,revoke', 'nullable', 'string', 'max:255'],
+        ]);
+
+        $action = $data['action'];
+        $user = $request->user();
+
+        if ($action === 'issue' || $action === 'replace') {
+            abort_unless($user->can('attendance.credentials.issue'), 403);
+        }
+        if ($action === 'replace' || $action === 'revoke') {
+            abort_unless($user->can('attendance.credentials.revoke'), 403);
+        }
+
+        $churchId = app(CurrentChurch::class)->id();
+        $members = MemberProfile::query()
+            ->where('church_id', $churchId)
+            ->whereIn('id', $data['member_ids'])
+            ->with(['attendanceIdentity.activeCredential', 'attendanceIdentity.latestCredential'])
+            ->get()
+            ->keyBy('id');
+
+        $succeeded = 0;
+        $skipped = 0;
+        $failed = 0;
+        $errors = [];
+
+        foreach ($data['member_ids'] as $memberId) {
+            $member = $members->get($memberId);
+            if (! $member) {
+                $failed++;
+                $errors[] = ['member_id' => $memberId, 'message' => 'Member record not found in this church.'];
+                continue;
+            }
+            if ($member->archived_at !== null) {
+                $failed++;
+                $errors[] = ['member_id' => $memberId, 'message' => 'Archived member records cannot be modified.'];
+                continue;
+            }
+
+            try {
+                if ($action === 'issue') {
+                    $identity = $member->attendanceIdentity ?? $identities->forMember($member, 'batch_issue');
+                    if ($identity->activeCredential()->exists()) {
+                        $skipped++;
+                        continue;
+                    }
+                    $this->credentials->issue($identity, $user->id);
+                    $succeeded++;
+                } elseif ($action === 'replace') {
+                    $identity = $member->attendanceIdentity;
+                    if (! $identity) {
+                        $failed++;
+                        $errors[] = ['member_id' => $memberId, 'message' => 'No Digital ID credential exists to replace.'];
+                        continue;
+                    }
+                    $this->credentials->replace($identity, trim((string) $data['reason']), $user->id);
+                    $succeeded++;
+                } else {
+                    $activeCredential = $member->attendanceIdentity?->activeCredential;
+                    if (! $activeCredential) {
+                        $skipped++;
+                        continue;
+                    }
+                    $this->credentials->revoke($activeCredential, trim((string) $data['reason']), $user->id);
+                    $succeeded++;
+                }
+            } catch (HttpExceptionInterface $exception) {
+                $failed++;
+                $errors[] = ['member_id' => $memberId, 'message' => $exception->getMessage() ?: 'Operation failed.'];
+            }
+        }
+
+        return $this->uncached(['data' => [
+            'action' => $action,
+            'total' => count($data['member_ids']),
+            'succeeded' => $succeeded,
+            'skipped' => $skipped,
+            'failed' => $failed,
+            'errors' => $errors,
+        ]]);
+    }
+
     private function readCredential(?AttendanceIdentity $identity, ?MemberProfile $profile): JsonResponse
     {
         $credential = $identity?->activeCredential()->first();
@@ -103,11 +193,61 @@ class AttendanceIdentityController extends Controller
             'attendance_reference' => $identity?->public_reference,
             'display_name' => $name,
             'profile_picture' => $profile?->profile_photo,
-            'classification' => $profile?->membershipStatus?->name ?? $identity?->visitorProfile?->classification,
+            'classification' => $this->resolveDisplayRole($identity, $profile),
             'qr_payload' => $payload,
             'credential_issued_at' => $credential?->issued_at,
             'credential_status' => $status,
         ]]);
+    }
+
+    private function resolveDisplayRole(?AttendanceIdentity $identity, ?MemberProfile $profile): ?string
+    {
+        if (! $profile) {
+            return $identity?->visitorProfile?->classification;
+        }
+
+        $ministryNames = collect();
+        $user = $profile->user;
+
+        if ($user) {
+            $scopedNames = MinistryRoleAssignment::query()
+                ->where('church_id', $profile->church_id)
+                ->where('user_id', $user->id)
+                ->with('ministry:id,name')
+                ->get()
+                ->pluck('ministry.name')
+                ->filter();
+            $ministryNames = $ministryNames->merge($scopedNames);
+        }
+
+        $memberLeaderMinistries = $profile->ministryParticipations()
+            ->whereNull('left_at')
+            ->whereRaw('LOWER(role) = ?', ['leader'])
+            ->with('ministry:id,name')
+            ->get()
+            ->pluck('ministry.name')
+            ->filter();
+        $ministryNames = $ministryNames->merge($memberLeaderMinistries)->unique()->values();
+
+        if ($ministryNames->isNotEmpty()) {
+            return 'Leader — '.$ministryNames->join(', ');
+        }
+
+        if ($user?->hasAnyRole(['Superadmin', 'Admin'], 'web')) {
+            return 'Admin';
+        }
+
+        if ($user?->hasRole('Leader', 'web')) {
+            return 'Leader';
+        }
+
+        if ($user?->hasRole('Member', 'web')) {
+            return 'Member';
+        }
+
+        return $profile->membershipStatus?->code === 'active'
+            ? 'Member'
+            : ($profile->membershipStatus?->name ?? 'Member');
     }
 
     private function uncached(array $data, int $status = 200): JsonResponse

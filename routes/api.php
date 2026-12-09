@@ -280,6 +280,7 @@ Route::prefix('v1')->group(function (): void {
             'attendance/credentials/{credential}/revoke',
             [AttendanceIdentityController::class, 'revoke']
         )->whereNumber('credential');
+        Route::post('attendance/credentials/batch', [AttendanceIdentityController::class, 'batch']);
 
         Route::prefix('attendance/sessions')->group(function (): void {
             Route::get('/', [AttendanceSessionController::class, 'index'])

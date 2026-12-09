@@ -274,4 +274,96 @@ class MemberRecordCrudTest extends TestCase
             ->patchJson('/api/v1/members/records/999999/archive', [])
             ->assertNotFound();
     }
+
+    public function test_admin_can_classify_unclassified_member_account_as_active_member(): void
+    {
+        $admin = $this->makeAdmin();
+        $guestAccount = User::factory()->create(['email' => 'already.member@example.com'])->assignRole('Guest');
+        $profile = $guestAccount->memberProfile()->create([
+            'first_name' => 'Existing',
+            'last_name' => 'Member',
+            'date_of_birth' => '1995-05-15',
+            'phone_number' => '+639171234567',
+            'gender' => 'Female',
+        ]);
+
+        $this->assertSame('unclassified', $profile->membershipStatus?->code);
+
+        $this->actingAs($admin, 'sanctum')
+            ->patchJson("/api/v1/members/records/{$profile->id}", ['membership_status' => 'invalid'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('membership_status');
+
+        $this->actingAs($admin, 'sanctum')
+            ->patchJson("/api/v1/members/records/{$profile->id}", ['membership_status' => 'active'])
+            ->assertOk()
+            ->assertJsonPath('data.membership_status.code', 'active')
+            ->assertJsonPath('data.membership_status.name', 'Active');
+
+        $guestAccount->refresh();
+        $profile->refresh();
+
+        $this->assertTrue($guestAccount->hasRole('Member'));
+        $this->assertFalse($guestAccount->hasRole('Guest'));
+        $this->assertNotNull($profile->date_joined);
+        $this->assertNotNull($profile->attendanceIdentity);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'user.role_changed', 'subject_id' => $guestAccount->id]);
+    }
+
+    public function test_admin_can_batch_issue_replace_and_revoke_digital_ids(): void
+    {
+        $admin = $this->makeAdmin();
+        $first = MemberProfile::query()->create(['first_name' => 'Batch', 'last_name' => 'One']);
+        $second = MemberProfile::query()->create(['first_name' => 'Batch', 'last_name' => 'Two']);
+
+        $unauthorized = User::factory()->create();
+        $this->actingAs($unauthorized, 'sanctum')
+            ->postJson('/api/v1/attendance/credentials/batch', [
+                'action' => 'issue',
+                'member_ids' => [$first->id],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/attendance/credentials/batch', [
+                'action' => 'issue',
+                'member_ids' => [$first->id, $second->id],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.succeeded', 2)
+            ->assertJsonPath('data.skipped', 0)
+            ->assertJsonPath('data.failed', 0);
+
+        $this->getJson("/api/v1/members/records/{$first->id}")
+            ->assertOk()
+            ->assertJsonPath('data.digital_id_status', 'active');
+
+        $this->postJson('/api/v1/attendance/credentials/batch', [
+            'action' => 'issue',
+            'member_ids' => [$first->id],
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.succeeded', 0)
+            ->assertJsonPath('data.skipped', 1);
+
+        $this->postJson('/api/v1/attendance/credentials/batch', [
+            'action' => 'replace',
+            'member_ids' => [$first->id, $second->id],
+            'reason' => 'Annual rotation',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.succeeded', 2);
+
+        $this->postJson('/api/v1/attendance/credentials/batch', [
+            'action' => 'revoke',
+            'member_ids' => [$first->id, $second->id],
+            'reason' => 'Deactivated credentials',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.succeeded', 2);
+
+        $this->getJson("/api/v1/members/records/{$first->id}")
+            ->assertOk()
+            ->assertJsonPath('data.digital_id_status', 'revoked');
+    }
 }

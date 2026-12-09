@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\AuditTrail;
 use App\Support\CurrentChurch;
 use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
 
 class MemberRecordService
 {
@@ -61,7 +62,11 @@ class MemberRecordService
                 'membership_approved' => false,
             ]);
 
-            return $profile->load(['user', 'familyGroup', 'archivedBy', 'restoredBy']);
+            return $profile->load([
+                'user', 'familyGroup', 'membershipStatus',
+                'attendanceIdentity.activeCredential', 'attendanceIdentity.latestCredential',
+                'archivedBy', 'restoredBy',
+            ]);
         });
     }
 
@@ -71,13 +76,52 @@ class MemberRecordService
             $profile = MemberProfile::query()->lockForUpdate()->findOrFail($profile->id);
             abort_if($profile->archived_at !== null, 409, 'Archived member records must be restored before editing.');
 
+            $membershipStatusCode = $data['membership_status'] ?? null;
+            unset($data['membership_status']);
+
             $before = $profile->only([
                 'first_name', 'middle_name', 'last_name', 'date_of_birth', 'gender',
                 'contact_number', 'email', 'province', 'city_municipality', 'barangay',
-                'street_address', 'zip_code', 'family_group_id',
+                'street_address', 'zip_code', 'family_group_id', 'member_status_id', 'date_joined',
             ]);
 
-            $profile->fill($data)->save();
+            $profile->fill($data);
+
+            if ($membershipStatusCode !== null) {
+                $status = MemberStatus::query()->firstOrCreate(
+                    ['church_id' => $profile->church_id, 'code' => $membershipStatusCode],
+                    ['name' => $membershipStatusCode === 'active' ? 'Active' : 'Unclassified']
+                );
+                $profile->member_status_id = $status->id;
+
+                if ($membershipStatusCode === 'active') {
+                    $profile->date_joined ??= now();
+                }
+            }
+
+            $profile->save();
+
+            if ($membershipStatusCode === 'active') {
+                if ($profile->user) {
+                    $account = $profile->user;
+                    if ($account->hasRole('Guest', 'web') || ! $account->hasAnyRole(['Member', 'Leader'], 'web')) {
+                        $beforeRoles = $account->getRoleNames()->all();
+                        if ($account->hasRole('Guest', 'web')) {
+                            $account->removeRole('Guest');
+                        }
+                        $account->assignRole(Role::findOrCreate('Member', 'web'));
+                        $account->unsetRelation('roles');
+                        AuditTrail::record(
+                            'user.role_changed',
+                            $account,
+                            ['roles' => $beforeRoles],
+                            ['roles' => $account->getRoleNames()->all()]
+                        );
+                    }
+                }
+
+                app(AttendanceIdentityService::class)->forMember($profile, 'member_classification');
+            }
 
             if ($profile->user) {
                 $profile->user->forceFill([
@@ -90,7 +134,11 @@ class MemberRecordService
             }
 
             AuditTrail::record('member.updated', $profile, $before, $profile->only(array_keys($before)));
-            return $profile->refresh()->load(['user', 'familyGroup', 'archivedBy', 'restoredBy']);
+            return $profile->refresh()->load([
+                'user', 'familyGroup', 'membershipStatus',
+                'attendanceIdentity.activeCredential', 'attendanceIdentity.latestCredential',
+                'archivedBy', 'restoredBy',
+            ]);
         });
     }
 

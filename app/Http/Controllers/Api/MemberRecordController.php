@@ -22,8 +22,17 @@ class MemberRecordController extends Controller
 
     public function index(Request $request, MemberAttendanceMonitoring $monitoring): AnonymousResourceCollection
     {
+        $relations = [
+            'user',
+            'familyGroup',
+            'membershipStatus',
+            'attendanceIdentity.activeCredential',
+            'attendanceIdentity.latestCredential',
+            'archivedBy',
+            'restoredBy',
+        ];
         $query = MemberProfile::query()
-            ->with(['user', 'familyGroup', 'archivedBy', 'restoredBy'])
+            ->with($relations)
             ->whereNull('archived_at')
             ->latest('id');
 
@@ -34,7 +43,7 @@ class MemberRecordController extends Controller
                 'Archive information is restricted.'
             );
             $query = MemberProfile::query()
-                ->with(['user', 'familyGroup', 'archivedBy', 'restoredBy'])
+                ->with($relations)
                 ->whereNotNull('archived_at')
                 ->latest('archived_at');
         }
@@ -46,7 +55,7 @@ class MemberRecordController extends Controller
                 'Archive information is restricted.'
             );
             $query = MemberProfile::query()
-                ->with(['user', 'familyGroup', 'archivedBy', 'restoredBy'])
+                ->with($relations)
                 ->latest('id');
         }
 
@@ -120,7 +129,15 @@ class MemberRecordController extends Controller
             $request->attributes->set(MemberAttendanceMonitoring::class, $monitoring);
         }
 
-        return new MemberRecordResource($memberProfile->load(['user', 'familyGroup', 'archivedBy', 'restoredBy']));
+        return new MemberRecordResource($memberProfile->load([
+            'user',
+            'familyGroup',
+            'membershipStatus',
+            'attendanceIdentity.activeCredential',
+            'attendanceIdentity.latestCredential',
+            'archivedBy',
+            'restoredBy',
+        ]));
     }
 
     private function authorizeMonitoring(Request $request): void
