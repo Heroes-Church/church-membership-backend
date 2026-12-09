@@ -65,7 +65,7 @@ class DemoDataSeeder extends Seeder
                     'phone' => '09171000001',
                     'city' => 'Quezon City',
                     'ministries' => ['Engage', 'Serves'],
-                    'lighthouse' => 'Lighthouse North — Hope Group',
+                    'lighthouse' => 'BGC Lighthouse',
                 ],
                 [
                     'first' => 'Maria',
@@ -75,7 +75,7 @@ class DemoDataSeeder extends Seeder
                     'phone' => '09171000002',
                     'city' => 'Quezon City',
                     'ministries' => ['Little Heroes'],
-                    'lighthouse' => 'Lighthouse North — Hope Group',
+                    'lighthouse' => 'BGC Lighthouse',
                 ],
                 [
                     'first' => 'Pedro',
@@ -85,7 +85,7 @@ class DemoDataSeeder extends Seeder
                     'phone' => '09171000003',
                     'city' => 'Quezon City',
                     'ministries' => ['Tech', 'Youth Ministry'],
-                    'lighthouse' => 'Lighthouse North — Hope Group',
+                    'lighthouse' => 'Ortigas Lighthouse (Thursday)',
                 ],
                 [
                     'first' => 'Ana',
@@ -95,7 +95,7 @@ class DemoDataSeeder extends Seeder
                     'phone' => '09171000004',
                     'city' => 'Makati City',
                     'ministries' => ['Gathers'],
-                    'lighthouse' => 'Lighthouse South — Grace Group',
+                    'lighthouse' => 'Ortigas Lighthouse (Sunday)',
                 ],
                 [
                     'first' => 'Jose',
@@ -105,7 +105,7 @@ class DemoDataSeeder extends Seeder
                     'phone' => '09171000005',
                     'city' => 'Makati City',
                     'ministries' => ['HOST'],
-                    'lighthouse' => 'Lighthouse South — Grace Group',
+                    'lighthouse' => 'Family Lighthouse',
                 ],
                 [
                     'first' => 'Elena',
@@ -115,7 +115,7 @@ class DemoDataSeeder extends Seeder
                     'phone' => '09171000006',
                     'city' => 'Makati City',
                     'ministries' => ['Create', 'Heroes Social'],
-                    'lighthouse' => 'Lighthouse South — Grace Group',
+                    'lighthouse' => 'Family Lighthouse',
                 ],
             ];
 
@@ -215,15 +215,23 @@ class DemoDataSeeder extends Seeder
                 }
             }
 
-            // Seed Lighthouses (community groups) and assign demo members.
+            // Seed Lighthouses (community groups) matching onboarding options and assign demo members.
             $lighthouseDefs = [
-                'Lighthouse North — Hope Group' => [
-                    'description' => 'Weekly fellowship and Bible study for Quezon City households.',
+                'BGC Lighthouse' => [
+                    'description' => 'Meets every Wednesday at 7:00 PM · Led by Elder Wash.',
                     'leader_email' => 'demo.juan@heroescims.test',
                 ],
-                'Lighthouse South — Grace Group' => [
-                    'description' => 'Weekly fellowship and prayer gathering for Makati households.',
+                'Ortigas Lighthouse (Thursday)' => [
+                    'description' => 'Meets every Thursday at 6:00 PM · Led by Pastor Noel.',
+                    'leader_email' => 'demo.pedro@heroescims.test',
+                ],
+                'Ortigas Lighthouse (Sunday)' => [
+                    'description' => '1st and 3rd Sundays, lunch after service · Led by Elder Jojo.',
                     'leader_email' => 'demo.ana@heroescims.test',
+                ],
+                'Family Lighthouse' => [
+                    'description' => '2nd and 4th Sundays, lunch after service · Led by Deacon Nathan.',
+                    'leader_email' => 'demo.jose@heroescims.test',
                 ],
             ];
             $lighthouseIds = [];
