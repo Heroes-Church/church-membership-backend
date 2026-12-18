@@ -163,6 +163,7 @@ Route::prefix('v1')->group(function (): void {
             Route::post('permissions', [AccessController::class, 'permission']);
             Route::post('roles', [AccessController::class, 'createRole']);
             Route::put('roles/{role}', [AccessController::class, 'editRole']);
+            Route::delete('roles/{role}', [AccessController::class, 'deleteRole']);
             Route::patch('users/{user}', [AccessController::class, 'updateMember']);
             Route::put('users/{user}/roles/{role}', [AccessController::class, 'assign']);
             Route::delete('users/{user}/roles/{role}', [AccessController::class, 'unassign']);

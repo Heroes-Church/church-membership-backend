@@ -20,6 +20,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 
 class AccessController
 {
@@ -118,14 +119,20 @@ class AccessController
                 ->distinct()->pluck('role_id')->all()
             : [];
         $ownRoles = $request->user()->roles->modelKeys();
-        $roleOptions = $roles->map(fn ($role) => [
-            'id' => $role->id, 'name' => $role->name, 'label' => substr(strrchr($role->name, ':'), 1),
-            'permissions' => $role->permissions->modelKeys(),
-            'assignable' => $this->canAssign($role, $permissionIds),
-            'editable' => !self::isProtectedRole($role)
-                && ($request->user()->hasRole('Admin', 'web') || $this->canAssign($role, $permissionIds)),
-            'additions_allowed' => !in_array($role->id, $boundRoles) && !in_array($role->id, $ownRoles),
-        ])->values();
+        $roleOptions = $roles->map(function ($role) use ($request, $permissionIds, $boundRoles, $ownRoles) {
+            $editable = !self::isProtectedRole($role)
+                && ($request->user()->hasRole('Admin', 'web') || $this->canAssign($role, $permissionIds));
+            $additionsAllowed = !in_array($role->id, $boundRoles) && !in_array($role->id, $ownRoles);
+
+            return [
+                'id' => $role->id, 'name' => $role->name, 'label' => substr(strrchr($role->name, ':'), 1),
+                'permissions' => $role->permissions->modelKeys(),
+                'assignable' => $this->canAssign($role, $permissionIds),
+                'editable' => $editable,
+                'additions_allowed' => $additionsAllowed,
+                'deletable' => $editable && $additionsAllowed,
+            ];
+        })->values();
         if ($request->user()->hasRole('Admin', 'web')) {
             $systemRoleNames = ['Admin', ...self::STANDARD_ROLES];
             $systemPermissionLabels = self::FOLLOW_UP_LABELS + self::ATTENDANCE_LABELS
@@ -174,6 +181,7 @@ class AccessController
                     'assignable' => false,
                     'editable' => false,
                     'additions_allowed' => false,
+                    'deletable' => false,
                     'system' => true,
                 ]);
             }
@@ -279,6 +287,67 @@ class AccessController
                     'ministry_ids' => $bindings->pluck('ministry_id')->unique()->values()->all(),
                 ]);
             }
+            return response()->noContent();
+        });
+    }
+
+    public function deleteRole(Request $request, int $role)
+    {
+        $allowed = $this->permissions($request, $this->routes($request->user()))->pluck('id')->all();
+
+        return DB::transaction(function () use ($request, $role, $allowed) {
+            $record = $this->scoped(Role::class, $request)->with('permissions')->lockForUpdate()->findOrFail($role);
+            abort_if(self::isProtectedRole($record), 403, 'Protected system roles cannot be deleted through church administration.');
+            abort_unless(
+                $request->user()->hasRole('Admin', 'web') || $this->canAssign($record, $allowed),
+                403,
+                'This role contains grants outside your administration boundary.',
+            );
+
+            $actor = $request->user();
+            $bindings = Schema::hasTable('ministry_role_assignments')
+                ? MinistryRoleAssignment::withoutGlobalScopes()->where('role_id', $record->id)->get()
+                : collect();
+            $holdersQuery = $record->users()->withoutGlobalScopes();
+
+            abort_if(
+                $bindings->contains(fn ($binding) => (int) $binding->church_id !== (int) $actor->church_id)
+                    || (clone $holdersQuery)->where('users.church_id', '!=', $actor->church_id)->exists(),
+                403,
+                'A role with assignments in another church cannot be deleted.',
+            );
+            abort_if(
+                (clone $holdersQuery)->whereKey($actor->id)->exists()
+                    || $bindings->contains(fn ($binding) => (int) $binding->user_id === (int) $actor->id),
+                403,
+                'You cannot delete a role assigned to your own account.',
+            );
+            abort_if(
+                $bindings->isNotEmpty(),
+                409,
+                'Remove this role from all ministry assignments before deleting it.',
+            );
+
+            $holders = (clone $holdersQuery)->lockForUpdate()->get();
+            $affectedUserIds = $holders->modelKeys();
+            $permissions = $record->permissions->pluck('name')->all();
+            $label = substr(strrchr($record->name, ':'), 1);
+
+            foreach ($holders as $holder) {
+                $holder->tokens()->delete();
+            }
+
+            AuditTrail::record('rbac.role_deleted', $record, [
+                'label' => $label,
+                'permissions' => $permissions,
+                'affected_user_ids' => $affectedUserIds,
+            ], []);
+
+            $record->users()->detach();
+            $record->syncPermissions([]);
+            $record->delete();
+            app(PermissionRegistrar::class)->forgetCachedPermissions();
+
             return response()->noContent();
         });
     }

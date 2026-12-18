@@ -2,12 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\Ministry;
+use App\Models\MinistryRoleAssignment;
 use App\Models\User;
 use App\Support\FollowUpAccess;
 use Database\Seeders\RolePermissionSeeder;
 use Tests\Support\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class AdminRouteAccessTest extends TestCase
@@ -218,5 +221,81 @@ class AdminRouteAccessTest extends TestCase
             'direct_permission_ids' => [$globalPermission->id],
         ])->assertUnprocessable();
         $this->assertFalse($guest->fresh()->hasDirectPermission($globalPermission));
+    }
+
+    public function test_admin_can_delete_custom_role_and_revoke_assigned_users_access(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $admin = User::factory()->create()->assignRole('Admin');
+        $member = User::factory()->create()->assignRole('Member');
+        $token = $member->createToken('Before role delete')->accessToken;
+        $base = '/api/v1/admin/access';
+        Sanctum::actingAs($admin);
+
+        $permission = $this->postJson("$base/permissions", [
+            'label' => 'Read roster', 'route' => 'GET api/v1/members',
+        ])->assertOk()->json('id');
+        $roleId = $this->postJson("$base/roles", ['label' => 'Temporary checker'])->assertOk()->json('id');
+        $this->putJson("$base/roles/$roleId", ['permissions' => [$permission]])->assertNoContent();
+        $this->putJson("$base/users/$member->id/roles/$roleId")->assertNoContent();
+
+        $roles = collect($this->getJson($base)->assertOk()->json('roles'))->keyBy('id');
+        $this->assertTrue($roles[$roleId]['deletable']);
+
+        $this->deleteJson("$base/roles/$roleId")->assertNoContent();
+
+        $this->assertDatabaseMissing('roles', ['id' => $roleId]);
+        $this->assertModelMissing($token);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'rbac.role_deleted',
+            'actor_user_id' => $admin->id,
+            'subject_id' => $roleId,
+        ]);
+
+        Sanctum::actingAs($member->fresh());
+        $this->getJson('/api/v1/members')->assertForbidden();
+    }
+
+    public function test_delete_role_blocks_system_ministry_bound_self_assigned_and_out_of_boundary_roles(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $admin = User::factory()->create()->assignRole('Admin');
+        $leader = User::factory()->create()->assignRole('Member');
+        $base = '/api/v1/admin/access';
+        Sanctum::actingAs($admin);
+
+        $systemAdminRole = Role::findByName('Admin', 'web');
+        $this->deleteJson("$base/roles/$systemAdminRole->id")->assertNotFound();
+
+        $ministryRoleId = $this->postJson("$base/roles", ['label' => 'Ministry bound'])->assertOk()->json('id');
+        $ministry = Ministry::factory()->create();
+        MinistryRoleAssignment::create([
+            'ministry_id' => $ministry->id,
+            'user_id' => $leader->id,
+            'role_id' => $ministryRoleId,
+        ]);
+
+        $selfRoleId = $this->postJson("$base/roles", ['label' => 'Self assigned'])->assertOk()->json('id');
+        $admin->assignRole(Role::findById($selfRoleId, 'web'));
+
+        $roles = collect($this->getJson($base)->assertOk()->json('roles'))->keyBy('id');
+        $this->assertFalse($roles[$systemAdminRole->id]['deletable']);
+        $this->assertFalse($roles[$ministryRoleId]['deletable']);
+        $this->assertFalse($roles[$selfRoleId]['deletable']);
+
+        $this->deleteJson("$base/roles/$ministryRoleId")->assertStatus(409);
+        $this->deleteJson("$base/roles/$selfRoleId")->assertForbidden();
+        $this->assertDatabaseHas('roles', ['id' => $ministryRoleId]);
+        $this->assertDatabaseHas('roles', ['id' => $selfRoleId]);
+
+        $delegatedManager = User::factory()->create();
+        $prefix = 'church:'.$delegatedManager->church_id.':';
+        $managerRole = Role::findOrCreate($prefix.'Role manager', 'web')->givePermissionTo('roles.manage');
+        $delegatedManager->assignRole($managerRole);
+        $privilegedRole = Role::findOrCreate($prefix.'Privileged role', 'web')->givePermissionTo('roles.manage');
+
+        Sanctum::actingAs($delegatedManager);
+        $this->deleteJson("$base/roles/$privilegedRole->id")->assertForbidden();
+        $this->assertDatabaseHas('roles', ['id' => $privilegedRole->id]);
     }
 }
